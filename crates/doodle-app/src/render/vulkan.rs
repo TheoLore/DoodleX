@@ -1057,7 +1057,8 @@ impl VulkanBackend {
     }
 
     fn record_barrier(
-        &self,
+        device: &ash::Device,
+        cmd: vk::CommandBuffer,
         image: vk::Image,
         old: vk::ImageLayout,
         new: vk::ImageLayout,
@@ -1067,8 +1068,8 @@ impl VulkanBackend {
         dst_access: vk::AccessFlags,
     ) {
         unsafe {
-            self.device.cmd_pipeline_barrier(
-                self.command_buffer,
+            device.cmd_pipeline_barrier(
+                cmd,
                 src_stage,
                 dst_stage,
                 vk::DependencyFlags::empty(),
@@ -1352,7 +1353,9 @@ impl VulkanBackend {
             if let Some(tex) = self.canvas_image.as_mut() {
                 if !canvas_copies.is_empty() {
                     if tex.layout != vk::ImageLayout::TRANSFER_DST_OPTIMAL {
-                        self.record_barrier(
+                        Self::record_barrier(
+                            &self.device,
+                            self.command_buffer,
                             tex.image,
                             tex.layout,
                             vk::ImageLayout::TRANSFER_DST_OPTIMAL,
@@ -1370,7 +1373,9 @@ impl VulkanBackend {
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                         &canvas_copies,
                     );
-                    self.record_barrier(
+                    Self::record_barrier(
+                        &self.device,
+                        self.command_buffer,
                         tex.image,
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                         vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
@@ -1383,7 +1388,9 @@ impl VulkanBackend {
                 }
             }
             for (img, copy, old_layout) in &ui_copies {
-                self.record_barrier(
+                Self::record_barrier(
+                    &self.device,
+                    self.command_buffer,
                     *img,
                     *old_layout,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
@@ -1399,7 +1406,9 @@ impl VulkanBackend {
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     std::slice::from_ref(copy),
                 );
-                self.record_barrier(
+                Self::record_barrier(
+                    &self.device,
+                    self.command_buffer,
                     *img,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
@@ -1520,10 +1529,11 @@ impl VulkanBackend {
             let waits = [self.image_available];
             let stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
             let signals = [self.render_finished];
+            let cmds = [self.command_buffer];
             let submits = [vk::SubmitInfo::default()
                 .wait_semaphores(&waits)
                 .wait_dst_stage_mask(&stages)
-                .command_buffers(&[self.command_buffer])
+                .command_buffers(&cmds)
                 .signal_semaphores(&signals)];
             vk_err(self.device.queue_submit(self.queue, &submits, self.in_flight))?;
         }
