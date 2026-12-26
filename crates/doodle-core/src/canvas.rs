@@ -11,6 +11,8 @@ pub const TILE: u32 = 128;
 
 #[derive(Clone)]
 pub struct CanvasSnapshot {
+    pub width: u32,
+    pub height: u32,
     pub layers: Vec<Layer>,
     pub active: usize,
 }
@@ -440,19 +442,41 @@ impl Canvas {
 
     pub fn snapshot(&self) -> CanvasSnapshot {
         CanvasSnapshot {
+            width: self.width,
+            height: self.height,
             layers: self.layers.clone(),
             active: self.active,
         }
     }
 
     pub fn restore(&mut self, snap: &CanvasSnapshot) {
-        self.layers = snap.layers.clone();
-        if self.layers.is_empty() {
-            self.layers.push(Layer::new(1, "Layer 1", self.width, self.height));
+        let width = snap.width.max(1);
+        let height = snap.height.max(1);
+        let mut layers = snap.layers.clone();
+        if layers.is_empty() {
+            layers.push(Layer::new(1, "Layer 1", width, height));
         }
-        self.active = snap.active.min(self.layers.len() - 1);
-        self.edit = None;
-        self.recomposite_all();
+        let next_id = self
+            .next_layer_id
+            .max(layers.iter().map(|l| l.id + 1).max().unwrap_or(1))
+            .max(2);
+        *self = Self::with_layers(width, height, layers, snap.active, next_id);
+    }
+
+    /// Replace the document pixels and dimensions as one structural step, keeping the
+    /// per-document layer id counter monotonic.
+    pub(crate) fn rebuild_with_layers(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: Vec<Layer>,
+        active: usize,
+    ) {
+        let next_id = self
+            .next_layer_id
+            .max(layers.iter().map(|l| l.id + 1).max().unwrap_or(1))
+            .max(2);
+        *self = Self::with_layers(width, height, layers, active, next_id);
     }
 
     fn insert_layer_above_active(&mut self, layer: Layer) -> usize {

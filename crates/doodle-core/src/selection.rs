@@ -195,6 +195,45 @@ impl Selection {
         }
     }
 
+    /// Shift the selection by an integer pixel offset, clipped to the canvas.
+    pub fn translated(&self, dx: i32, dy: i32) -> Option<Self> {
+        if dx == 0 && dy == 0 {
+            return Some(self.clone());
+        }
+        let w = self.width as i32;
+        let h = self.height as i32;
+        let mut mask = vec![0u8; self.mask.len()];
+        for y in 0..h {
+            let ny = y + dy;
+            if ny < 0 || ny >= h {
+                continue;
+            }
+            for x in 0..w {
+                let nx = x + dx;
+                if nx < 0 || nx >= w {
+                    continue;
+                }
+                let v = self.mask[(y * w + x) as usize];
+                if v != 0 {
+                    mask[(ny * w + nx) as usize] = v;
+                }
+            }
+        }
+        let bounds = compute_bounds(&mask, self.width, self.height)?;
+        let outline = self
+            .outline
+            .iter()
+            .map(|(x, y)| (*x + dx as f32, *y + dy as f32))
+            .collect();
+        Some(Self {
+            mask: mask.into_boxed_slice(),
+            width: self.width,
+            height: self.height,
+            bounds: Some(bounds),
+            outline,
+        })
+    }
+
     #[inline]
     pub fn mask_at(&self, x: u32, y: u32) -> u8 {
         if x >= self.width || y >= self.height {
@@ -229,5 +268,18 @@ mod tests {
         let inv = s.inverted();
         assert_eq!(inv.mask_at(5, 5), 255);
         assert_eq!(inv.mask_at(50, 40), 0);
+    }
+
+    #[test]
+    fn translate_selection() {
+        let s = Selection::rect(100, 100, 10.0, 20.0, 30.0, 40.0).unwrap();
+        let t = s.translated(5, -4).unwrap();
+        assert_eq!(t.mask_at(15, 16), 255);
+        assert_eq!(t.mask_at(10, 20), 0);
+        assert_eq!(
+            t.bounds.unwrap(),
+            RectI { x0: 15, y0: 16, x1: 35, y1: 36 }
+        );
+        assert!(s.translated(-50, 0).is_none());
     }
 }

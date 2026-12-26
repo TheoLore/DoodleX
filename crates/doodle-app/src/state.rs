@@ -103,6 +103,14 @@ impl Tool {
             BrushKind::Marker => Tool::Marker,
             BrushKind::Brush => Tool::Brush,
             BrushKind::Airbrush => Tool::Airbrush,
+            BrushKind::Ink
+            | BrushKind::Calligraphy
+            | BrushKind::Chalk
+            | BrushKind::Charcoal
+            | BrushKind::Pastel
+            | BrushKind::Watercolor
+            | BrushKind::Neon
+            | BrushKind::Pixel => Tool::Brush,
             BrushKind::Eraser => Tool::Eraser,
             BrushKind::Smudge => Tool::Smudge,
             BrushKind::Blur => Tool::Blur,

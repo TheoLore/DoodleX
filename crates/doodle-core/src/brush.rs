@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::canvas::Canvas;
 use crate::color::Color;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrushKind {
     Pen,
@@ -11,21 +11,53 @@ pub enum BrushKind {
     Marker,
     Brush,
     Airbrush,
+    Ink,
+    Calligraphy,
+    Chalk,
+    Charcoal,
+    Pastel,
+    Watercolor,
+    Neon,
+    Pixel,
     Eraser,
     Smudge,
     Blur,
 }
 
 impl BrushKind {
-    pub const ALL: [BrushKind; 8] = [
+    pub const ALL: [BrushKind; 16] = [
         BrushKind::Pen,
         BrushKind::Pencil,
         BrushKind::Marker,
         BrushKind::Brush,
         BrushKind::Airbrush,
+        BrushKind::Ink,
+        BrushKind::Calligraphy,
+        BrushKind::Chalk,
+        BrushKind::Charcoal,
+        BrushKind::Pastel,
+        BrushKind::Watercolor,
+        BrushKind::Neon,
+        BrushKind::Pixel,
         BrushKind::Eraser,
         BrushKind::Smudge,
         BrushKind::Blur,
+    ];
+
+    pub const PAINT: [BrushKind; 13] = [
+        BrushKind::Pen,
+        BrushKind::Pencil,
+        BrushKind::Marker,
+        BrushKind::Ink,
+        BrushKind::Calligraphy,
+        BrushKind::Brush,
+        BrushKind::Watercolor,
+        BrushKind::Airbrush,
+        BrushKind::Chalk,
+        BrushKind::Charcoal,
+        BrushKind::Pastel,
+        BrushKind::Neon,
+        BrushKind::Pixel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -33,16 +65,77 @@ impl BrushKind {
             BrushKind::Pen => "Pen",
             BrushKind::Pencil => "Pencil",
             BrushKind::Marker => "Marker",
-            BrushKind::Brush => "Brush",
+            BrushKind::Brush => "Paint Brush",
             BrushKind::Airbrush => "Airbrush",
+            BrushKind::Ink => "Ink",
+            BrushKind::Calligraphy => "Calligraphy",
+            BrushKind::Chalk => "Chalk",
+            BrushKind::Charcoal => "Charcoal",
+            BrushKind::Pastel => "Pastel",
+            BrushKind::Watercolor => "Watercolor",
+            BrushKind::Neon => "Neon",
+            BrushKind::Pixel => "Pixel",
             BrushKind::Eraser => "Eraser",
             BrushKind::Smudge => "Smudge",
             BrushKind::Blur => "Blur",
         }
     }
 
+    pub fn category(self) -> &'static str {
+        match self {
+            BrushKind::Pen | BrushKind::Pencil | BrushKind::Marker | BrushKind::Brush => {
+                "Basic"
+            }
+            BrushKind::Ink | BrushKind::Calligraphy => "Ink",
+            BrushKind::Airbrush | BrushKind::Watercolor | BrushKind::Neon => "Paint",
+            BrushKind::Chalk | BrushKind::Charcoal | BrushKind::Pastel => "Dry",
+            BrushKind::Pixel => "Pixel",
+            BrushKind::Eraser | BrushKind::Smudge | BrushKind::Blur => "Tools",
+        }
+    }
+
+    pub fn tagline(self) -> &'static str {
+        match self {
+            BrushKind::Pen => "Clean, crisp line art",
+            BrushKind::Pencil => "Textured graphite sketch",
+            BrushKind::Marker => "Bold chisel-tip marks",
+            BrushKind::Brush => "Soft bristle paint",
+            BrushKind::Airbrush => "Wide, soft spray",
+            BrushKind::Ink => "Dense, wet ink",
+            BrushKind::Calligraphy => "Angled nib strokes",
+            BrushKind::Chalk => "Dry, dusty texture",
+            BrushKind::Charcoal => "Rough, smudgy grain",
+            BrushKind::Pastel => "Creamy chalk color",
+            BrushKind::Watercolor => "Translucent washes",
+            BrushKind::Neon => "Bright glowing strokes",
+            BrushKind::Pixel => "Hard-edged pixel blocks",
+            BrushKind::Eraser => "Erase to transparency",
+            BrushKind::Smudge => "Push and blend color",
+            BrushKind::Blur => "Soften details",
+        }
+    }
+
     pub fn is_eraser(self) -> bool {
         matches!(self, BrushKind::Eraser)
+    }
+
+    pub fn is_paint(self) -> bool {
+        matches!(
+            self,
+            BrushKind::Pen
+                | BrushKind::Pencil
+                | BrushKind::Marker
+                | BrushKind::Brush
+                | BrushKind::Airbrush
+                | BrushKind::Ink
+                | BrushKind::Calligraphy
+                | BrushKind::Chalk
+                | BrushKind::Charcoal
+                | BrushKind::Pastel
+                | BrushKind::Watercolor
+                | BrushKind::Neon
+                | BrushKind::Pixel
+        )
     }
 }
 
@@ -112,6 +205,86 @@ impl BrushParams {
                 flow: 0.12,
                 pressure: false,
                 stabilizer: 0.1,
+                grain: 0.0,
+            },
+            BrushKind::Ink => Self {
+                size: 16.0,
+                opacity: 1.0,
+                hardness: 0.98,
+                spacing: 0.03,
+                flow: 0.9,
+                pressure: false,
+                stabilizer: 0.28,
+                grain: 0.0,
+            },
+            BrushKind::Calligraphy => Self {
+                size: 34.0,
+                opacity: 1.0,
+                hardness: 0.96,
+                spacing: 0.02,
+                flow: 0.95,
+                pressure: false,
+                stabilizer: 0.22,
+                grain: 0.0,
+            },
+            BrushKind::Chalk => Self {
+                size: 34.0,
+                opacity: 0.82,
+                hardness: 0.55,
+                spacing: 0.12,
+                flow: 0.55,
+                pressure: false,
+                stabilizer: 0.12,
+                grain: 0.78,
+            },
+            BrushKind::Charcoal => Self {
+                size: 28.0,
+                opacity: 0.9,
+                hardness: 0.25,
+                spacing: 0.09,
+                flow: 0.5,
+                pressure: false,
+                stabilizer: 0.1,
+                grain: 0.92,
+            },
+            BrushKind::Pastel => Self {
+                size: 26.0,
+                opacity: 0.92,
+                hardness: 0.7,
+                spacing: 0.08,
+                flow: 0.65,
+                pressure: false,
+                stabilizer: 0.12,
+                grain: 0.55,
+            },
+            BrushKind::Watercolor => Self {
+                size: 56.0,
+                opacity: 0.55,
+                hardness: 0.08,
+                spacing: 0.07,
+                flow: 0.16,
+                pressure: false,
+                stabilizer: 0.18,
+                grain: 0.18,
+            },
+            BrushKind::Neon => Self {
+                size: 20.0,
+                opacity: 1.0,
+                hardness: 0.2,
+                spacing: 0.05,
+                flow: 0.55,
+                pressure: false,
+                stabilizer: 0.2,
+                grain: 0.0,
+            },
+            BrushKind::Pixel => Self {
+                size: 18.0,
+                opacity: 1.0,
+                hardness: 1.0,
+                spacing: 0.35,
+                flow: 1.0,
+                pressure: false,
+                stabilizer: 0.0,
                 grain: 0.0,
             },
             BrushKind::Eraser => Self {
@@ -430,17 +603,59 @@ fn stamp_single(
             let ddx = fx - cx;
             let ddy = fy - cy;
             let d2 = ddx * ddx + ddy * ddy;
-            if d2 > r2 {
+            if d2 > r2 * 4.0 {
                 continue;
             }
-            let cov = falloff(d2.sqrt(), r, params.hardness);
+            let (d, hard_shape) = match brush {
+                BrushKind::Pixel => (ddx.abs().max(ddy.abs()), true),
+                BrushKind::Calligraphy | BrushKind::Marker => {
+                    let angle = if matches!(brush, BrushKind::Calligraphy) {
+                        -0.6f32
+                    } else {
+                        0.35f32
+                    };
+                    let aspect = if matches!(brush, BrushKind::Calligraphy) {
+                        0.22f32
+                    } else {
+                        0.45f32
+                    };
+                    let (sin, cos) = angle.sin_cos();
+                    let rx = ddx * cos + ddy * sin;
+                    let ry = -ddx * sin + ddy * cos;
+                    ((rx * rx + (ry / aspect) * (ry / aspect)).sqrt(), false)
+                }
+                _ => (d2.sqrt(), false),
+            };
+            if d > r {
+                continue;
+            }
+            let cov = if hard_shape {
+                1.0
+            } else {
+                falloff(d, r, params.hardness)
+            };
             if cov <= 0.0005 {
                 continue;
             }
             let idx = ((py as usize) * full_w + px as usize) * 4;
             let mut sa = params.flow * params.opacity * alpha_scale * cov;
             if params.grain > 0.0 {
-                sa *= 1.0 - params.grain * grain_noise(px, py);
+                let dry = matches!(
+                    brush,
+                    BrushKind::Pencil
+                        | BrushKind::Chalk
+                        | BrushKind::Charcoal
+                        | BrushKind::Pastel
+                );
+                if dry {
+                    let coarse = grain_noise(px >> 1, py >> 1);
+                    if coarse < params.grain * 0.42 {
+                        continue;
+                    }
+                }
+                let n = grain_noise(px, py);
+                let strength = if dry { params.grain * 0.9 } else { params.grain };
+                sa *= 1.0 - strength * n;
             }
             if let Some(mask) = sel_mask {
                 sa *= mask[(py as usize) * full_w + px as usize] as f32 * (1.0 / 255.0);
@@ -518,11 +733,28 @@ fn stamp_single(
                     }
                 }
                 _ => {
+                    let (src_color, src_alpha) = if matches!(brush, BrushKind::Neon) {
+                        let core = (1.0 - d / r).clamp(0.0, 1.0).powf(2.5);
+                        let lighten = |v: u8| -> u8 {
+                            (v as f32 + (255.0 - v as f32) * core * 0.82).round() as u8
+                        };
+                        (
+                            Color::new(
+                                lighten(color.r),
+                                lighten(color.g),
+                                lighten(color.b),
+                                color.a,
+                            ),
+                            (sa * (0.58 + 0.42 * core)).clamp(0.0, 1.0),
+                        )
+                    } else {
+                        (color, sa)
+                    };
                     let dst = &mut pixels[idx..idx + 4];
                     if alpha_locked {
-                        blend_locked_rgb(dst, color, sa);
+                        blend_locked_rgb(dst, src_color, src_alpha);
                     } else {
-                        over_in_place(dst, color, sa);
+                        over_in_place(dst, src_color, src_alpha);
                     }
                 }
             }
