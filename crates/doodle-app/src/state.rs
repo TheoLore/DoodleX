@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::fs;
 use std::path::PathBuf;
@@ -8,17 +9,19 @@ use doodle_core::canvas::{Canvas, CanvasSnapshot, TileDiff};
 use doodle_core::color::Color;
 use doodle_core::filter::{apply_filter, FilterKind, FilterParams};
 use doodle_core::history::{History, HistoryEntry};
+use doodle_core::ops::{self, Clipboard};
 use doodle_core::project::{
     delete_project, export_jpeg, export_png, fit_center_rgba, import_image_file, list_projects,
     load_project, new_project_id, project_exists, save_project, ProjectInfo,
 };
+use doodle_core::selection::Selection;
 use doodle_core::tools::{self, FillOptions};
 
 use crate::input::TouchState;
 
-pub const TOP_H: f32 = 40.0;
-pub const BOTTOM_H: f32 = 176.0;
-pub const GALLERY_PAGE_SIZE: usize = 4;
+pub const TOP_H: f32 = 52.0;
+pub const BOTTOM_H: f32 = 160.0;
+pub const GALLERY_PAGE_SIZE: usize = 6;
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -34,30 +37,103 @@ pub enum Tool {
     Marker,
     Brush,
     Airbrush,
+    Ink,
+    Calligraphy,
+    Chalk,
+    Charcoal,
+    Pastel,
+    Watercolor,
+    Neon,
+    Pixel,
     Eraser,
     Smudge,
     Blur,
     Bucket,
     Gradient,
     Eyedropper,
+    Move,
     SelectRect,
     SelectLasso,
     MagicWand,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolGroup {
+    Brush,
+    Eraser,
+    Smudge,
+    Blur,
+    Bucket,
+    Gradient,
+    Picker,
+    Move,
+    Select,
+}
+
+impl ToolGroup {
+    pub const ALL: [ToolGroup; 9] = [
+        ToolGroup::Brush,
+        ToolGroup::Eraser,
+        ToolGroup::Smudge,
+        ToolGroup::Blur,
+        ToolGroup::Bucket,
+        ToolGroup::Gradient,
+        ToolGroup::Picker,
+        ToolGroup::Move,
+        ToolGroup::Select,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ToolGroup::Brush => "Brush",
+            ToolGroup::Eraser => "Eraser",
+            ToolGroup::Smudge => "Smudge",
+            ToolGroup::Blur => "Blur",
+            ToolGroup::Bucket => "Fill",
+            ToolGroup::Gradient => "Gradient",
+            ToolGroup::Picker => "Picker",
+            ToolGroup::Move => "Move",
+            ToolGroup::Select => "Select",
+        }
+    }
+
+    pub fn default_tool(self) -> Tool {
+        match self {
+            ToolGroup::Brush => Tool::Pen,
+            ToolGroup::Eraser => Tool::Eraser,
+            ToolGroup::Smudge => Tool::Smudge,
+            ToolGroup::Blur => Tool::Blur,
+            ToolGroup::Bucket => Tool::Bucket,
+            ToolGroup::Gradient => Tool::Gradient,
+            ToolGroup::Picker => Tool::Eyedropper,
+            ToolGroup::Move => Tool::Move,
+            ToolGroup::Select => Tool::SelectRect,
+        }
+    }
+}
+
 impl Tool {
-    pub const ALL: [Tool; 14] = [
+    pub const ALL: [Tool; 23] = [
         Tool::Pen,
         Tool::Pencil,
         Tool::Marker,
         Tool::Brush,
         Tool::Airbrush,
+        Tool::Ink,
+        Tool::Calligraphy,
+        Tool::Chalk,
+        Tool::Charcoal,
+        Tool::Pastel,
+        Tool::Watercolor,
+        Tool::Neon,
+        Tool::Pixel,
         Tool::Eraser,
         Tool::Smudge,
         Tool::Blur,
         Tool::Bucket,
         Tool::Gradient,
         Tool::Eyedropper,
+        Tool::Move,
         Tool::SelectRect,
         Tool::SelectLasso,
         Tool::MagicWand,
@@ -70,15 +146,50 @@ impl Tool {
             Tool::Marker => "Marker",
             Tool::Brush => "Brush",
             Tool::Airbrush => "Airbrush",
+            Tool::Ink => "Ink",
+            Tool::Calligraphy => "Calligraphy",
+            Tool::Chalk => "Chalk",
+            Tool::Charcoal => "Charcoal",
+            Tool::Pastel => "Pastel",
+            Tool::Watercolor => "Watercolor",
+            Tool::Neon => "Neon",
+            Tool::Pixel => "Pixel",
             Tool::Eraser => "Eraser",
             Tool::Smudge => "Smudge",
             Tool::Blur => "Blur",
-            Tool::Bucket => "Bucket",
+            Tool::Bucket => "Fill",
             Tool::Gradient => "Gradient",
-            Tool::Eyedropper => "Pick",
-            Tool::SelectRect => "Rect Sel",
+            Tool::Eyedropper => "Picker",
+            Tool::Move => "Move",
+            Tool::SelectRect => "Rect Select",
             Tool::SelectLasso => "Lasso",
-            Tool::MagicWand => "Wand",
+            Tool::MagicWand => "Magic Wand",
+        }
+    }
+
+    pub fn group(self) -> ToolGroup {
+        match self {
+            Tool::Pen
+            | Tool::Pencil
+            | Tool::Marker
+            | Tool::Brush
+            | Tool::Airbrush
+            | Tool::Ink
+            | Tool::Calligraphy
+            | Tool::Chalk
+            | Tool::Charcoal
+            | Tool::Pastel
+            | Tool::Watercolor
+            | Tool::Neon
+            | Tool::Pixel => ToolGroup::Brush,
+            Tool::Eraser => ToolGroup::Eraser,
+            Tool::Smudge => ToolGroup::Smudge,
+            Tool::Blur => ToolGroup::Blur,
+            Tool::Bucket => ToolGroup::Bucket,
+            Tool::Gradient => ToolGroup::Gradient,
+            Tool::Eyedropper => ToolGroup::Picker,
+            Tool::Move => ToolGroup::Move,
+            Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand => ToolGroup::Select,
         }
     }
 
@@ -89,6 +200,14 @@ impl Tool {
             Tool::Marker => Some(BrushKind::Marker),
             Tool::Brush => Some(BrushKind::Brush),
             Tool::Airbrush => Some(BrushKind::Airbrush),
+            Tool::Ink => Some(BrushKind::Ink),
+            Tool::Calligraphy => Some(BrushKind::Calligraphy),
+            Tool::Chalk => Some(BrushKind::Chalk),
+            Tool::Charcoal => Some(BrushKind::Charcoal),
+            Tool::Pastel => Some(BrushKind::Pastel),
+            Tool::Watercolor => Some(BrushKind::Watercolor),
+            Tool::Neon => Some(BrushKind::Neon),
+            Tool::Pixel => Some(BrushKind::Pixel),
             Tool::Eraser => Some(BrushKind::Eraser),
             Tool::Smudge => Some(BrushKind::Smudge),
             Tool::Blur => Some(BrushKind::Blur),
@@ -103,17 +222,56 @@ impl Tool {
             BrushKind::Marker => Tool::Marker,
             BrushKind::Brush => Tool::Brush,
             BrushKind::Airbrush => Tool::Airbrush,
-            BrushKind::Ink
-            | BrushKind::Calligraphy
-            | BrushKind::Chalk
-            | BrushKind::Charcoal
-            | BrushKind::Pastel
-            | BrushKind::Watercolor
-            | BrushKind::Neon
-            | BrushKind::Pixel => Tool::Brush,
+            BrushKind::Ink => Tool::Ink,
+            BrushKind::Calligraphy => Tool::Calligraphy,
+            BrushKind::Chalk => Tool::Chalk,
+            BrushKind::Charcoal => Tool::Charcoal,
+            BrushKind::Pastel => Tool::Pastel,
+            BrushKind::Watercolor => Tool::Watercolor,
+            BrushKind::Neon => Tool::Neon,
+            BrushKind::Pixel => Tool::Pixel,
             BrushKind::Eraser => Tool::Eraser,
             BrushKind::Smudge => Tool::Smudge,
             BrushKind::Blur => Tool::Blur,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasBg {
+    White,
+    Paper,
+    Blueprint,
+    Dark,
+    Transparent,
+}
+
+impl CanvasBg {
+    pub const ALL: [CanvasBg; 5] = [
+        CanvasBg::White,
+        CanvasBg::Paper,
+        CanvasBg::Blueprint,
+        CanvasBg::Dark,
+        CanvasBg::Transparent,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CanvasBg::White => "White",
+            CanvasBg::Paper => "Paper",
+            CanvasBg::Blueprint => "Blueprint",
+            CanvasBg::Dark => "Dark",
+            CanvasBg::Transparent => "Clear",
+        }
+    }
+
+    pub fn fill(self) -> Option<Color> {
+        match self {
+            CanvasBg::White => Some(Color::WHITE),
+            CanvasBg::Paper => Some(Color::rgb(247, 241, 227)),
+            CanvasBg::Blueprint => Some(Color::rgb(23, 48, 74)),
+            CanvasBg::Dark => Some(Color::rgb(22, 26, 31)),
+            CanvasBg::Transparent => None,
         }
     }
 }
@@ -129,6 +287,7 @@ pub enum Dialog {
     Filters,
     CanvasSetup,
     Import,
+    Selection,
     Help,
 }
 
@@ -219,8 +378,10 @@ pub struct App {
     pub import_dir: PathBuf,
 
     pub tool: Tool,
+    pub last_paint_tool: Tool,
     pub brush: BrushKind,
     pub brush_params: BrushParams,
+    pub brush_cache: HashMap<BrushKind, BrushParams>,
     pub primary: Color,
     pub secondary: Color,
     pub recent_colors: Vec<Color>,
@@ -231,6 +392,10 @@ pub struct App {
     pub gradient_radial: bool,
     pub gradient_opacity: f32,
     pub pick_sample_all: bool,
+    pub clipboard: Option<Clipboard>,
+    pub move_base: Option<CanvasSnapshot>,
+    pub move_sel_base: Option<Selection>,
+    pub move_delta: (i32, i32),
 
     pub screen_px: (u32, u32),
     pub screen_pt: [f32; 2],
@@ -242,6 +407,11 @@ pub struct App {
     pub gallery_page: usize,
     pub new_w: u32,
     pub new_h: u32,
+    pub new_bg: CanvasBg,
+    pub resize_w: u32,
+    pub resize_h: u32,
+    pub layer_thumbs: HashMap<u64, egui::TextureHandle>,
+    pub layer_edit_before: Option<CanvasSnapshot>,
     pub import_files: Vec<ImportFile>,
     pub confirm_delete: Option<String>,
     pub status: String,
@@ -315,8 +485,10 @@ impl App {
             export_dir,
             import_dir,
             tool: Tool::Pen,
+            last_paint_tool: Tool::Pen,
             brush,
             brush_params,
+            brush_cache: HashMap::new(),
             primary,
             secondary,
             recent_colors: default_recent(),
@@ -327,6 +499,10 @@ impl App {
             gradient_radial: false,
             gradient_opacity: 1.0,
             pick_sample_all: true,
+            clipboard: None,
+            move_base: None,
+            move_sel_base: None,
+            move_delta: (0, 0),
             screen_px: (1, 1),
             screen_pt: [420.0, 747.0],
             ppp: 1.0,
@@ -336,6 +512,11 @@ impl App {
             gallery_page: 0,
             new_w: 1080,
             new_h: 1920,
+            new_bg: CanvasBg::White,
+            resize_w: canvas.width,
+            resize_h: canvas.height,
+            layer_thumbs: HashMap::new(),
+            layer_edit_before: None,
             import_files: Vec::new(),
             confirm_delete: None,
             status: String::new(),
@@ -366,6 +547,7 @@ impl App {
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.layer_thumbs.clear();
     }
 
     pub fn set_screen(&mut self, sw: u32, sh: u32) {
@@ -438,6 +620,13 @@ impl App {
         self.filter_action = None;
         self.filter_dirty = false;
         self.confirm_delete = None;
+        self.move_base = None;
+        self.move_sel_base = None;
+        self.move_delta = (0, 0);
+        self.layer_edit_before = None;
+        self.layer_thumbs.clear();
+        self.resize_w = self.canvas.width;
+        self.resize_h = self.canvas.height;
         self.dirty = false;
         self.touch.reset();
     }
@@ -454,7 +643,7 @@ impl App {
             id = format!("p_{}_{}", now, n);
             n += 1;
         }
-        let mut canvas = blank_canvas(w.clamp(64, 4096), h.clamp(64, 4096));
+        let mut canvas = blank_canvas_with_bg(w.clamp(64, 4096), h.clamp(64, 4096), self.new_bg);
         match save_project(&self.projects_dir, &id, &mut canvas, now) {
             Ok(()) => {
                 self.install_canvas(canvas, id);
@@ -620,6 +809,13 @@ impl App {
     // History / layers
     // ------------------------------------------------------------------
 
+    pub fn push_structural_snapshot(&mut self, before: CanvasSnapshot) {
+        let after = self.canvas.snapshot();
+        self.history
+            .push(HistoryEntry::Structural { before, after });
+        self.mark_dirty();
+    }
+
     pub fn push_tiles(&mut self, diff: Option<TileDiff>) {
         if let Some(d) = diff {
             if !d.is_empty() {
@@ -630,6 +826,7 @@ impl App {
     }
 
     pub fn structural<F: FnOnce(&mut Canvas)>(&mut self, f: F) {
+        self.finish_layer_edit();
         let before = self.canvas.snapshot();
         f(&mut self.canvas);
         let after = self.canvas.snapshot();
@@ -643,8 +840,10 @@ impl App {
             self.notify("Finish the current stroke first");
             return;
         }
+        self.finish_layer_edit();
         if self.history.undo(&mut self.canvas) {
             self.mark_dirty();
+            self.layer_thumbs.clear();
             self.notify("Undo");
         }
     }
@@ -654,13 +853,16 @@ impl App {
             self.notify("Finish the current stroke first");
             return;
         }
+        self.finish_layer_edit();
         if self.history.redo(&mut self.canvas) {
             self.mark_dirty();
+            self.layer_thumbs.clear();
             self.notify("Redo");
         }
     }
 
     pub fn modify_layer<F: FnOnce(&mut doodle_core::layer::Layer)>(&mut self, id: u64, f: F) {
+        self.finish_layer_edit();
         let before = self.canvas.snapshot();
         if let Some(idx) = self.canvas.layer_index_by_id(id) {
             f(&mut self.canvas.layers[idx]);
@@ -669,6 +871,82 @@ impl App {
             self.history
                 .push(HistoryEntry::Structural { before, after });
             self.mark_dirty();
+        }
+    }
+
+    pub fn begin_layer_edit(&mut self) {
+        if self.layer_edit_before.is_none() {
+            self.layer_edit_before = Some(self.canvas.snapshot());
+        }
+    }
+
+    pub fn set_layer_opacity_live(&mut self, id: u64, opacity: f32) {
+        if let Some(idx) = self.canvas.layer_index_by_id(id) {
+            self.canvas.layers[idx].opacity = opacity.clamp(0.0, 1.0);
+            self.canvas.mark_all_dirty();
+            self.dirty = true;
+        }
+    }
+
+    pub fn finish_layer_edit(&mut self) {
+        if let Some(before) = self.layer_edit_before.take() {
+            let after = self.canvas.snapshot();
+            self.history
+                .push(HistoryEntry::Structural { before, after });
+            self.mark_dirty();
+        }
+    }
+
+    pub fn set_active_layer(&mut self, idx: usize) {
+        if idx < self.canvas.layers.len() {
+            self.finish_layer_edit();
+            if self.canvas.active != idx {
+                self.canvas.active = idx;
+                self.mark_dirty();
+            }
+        }
+    }
+
+    pub fn refresh_layer_thumbs(&mut self, ctx: &egui::Context) {
+        let ids: Vec<u64> = self.canvas.layers.iter().map(|l| l.id).collect();
+        self.layer_thumbs.retain(|id, _| ids.contains(id));
+        let mut missing: Vec<(u64, egui::ColorImage)> = Vec::new();
+        for layer in &self.canvas.layers {
+            if self.layer_thumbs.contains_key(&layer.id) {
+                continue;
+            }
+            let lw = layer.width.max(1);
+            let lh = layer.height.max(1);
+            let max_side = 96.0f32;
+            let scale = (max_side / lw.max(lh) as f32).min(1.0);
+            let tw = ((lw as f32 * scale).round() as usize).clamp(1, 96);
+            let th = ((lh as f32 * scale).round() as usize).clamp(1, 96);
+            let mut pixels = Vec::with_capacity(tw * th);
+            for ty in 0..th {
+                let sy = (((ty as f32 + 0.5) * lh as f32 / th as f32) as usize).min(lh as usize - 1);
+                for tx in 0..tw {
+                    let sx = (((tx as f32 + 0.5) * lw as f32 / tw as f32) as usize)
+                        .min(lw as usize - 1);
+                    let i = (sy * lw as usize + sx) * 4;
+                    let p = &layer.pixels[i..i + 4];
+                    pixels.push(egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]));
+                }
+            }
+            missing.push((
+                layer.id,
+                egui::ColorImage {
+                    size: [tw, th],
+                    pixels,
+                },
+            ));
+        }
+        for (id, image) in missing {
+            let tex = ctx.load_texture(
+                format!("layer_thumb_{id}"),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.layer_thumbs.insert(id, tex);
         }
     }
 
@@ -739,6 +1017,35 @@ impl App {
         }
     }
 
+    pub fn layer_flip(&mut self, horizontal: bool) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        let changed = if horizontal {
+            ops::flip_layer_horizontal(&mut self.canvas)
+        } else {
+            ops::flip_layer_vertical(&mut self.canvas)
+        };
+        if changed {
+            self.push_structural_snapshot(before);
+            self.notify(if horizontal {
+                "Layer flipped horizontally"
+            } else {
+                "Layer flipped vertically"
+            });
+        }
+    }
+
+    pub fn layer_merge_visible(&mut self) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        if ops::merge_visible(&mut self.canvas) {
+            self.push_structural_snapshot(before);
+            self.notify("Merged visible layers");
+        } else {
+            self.notify("Need at least two visible layers");
+        }
+    }
+
     pub fn fill_selection_with_primary(&mut self) {
         let color = self.primary;
         if let Some(diff) = tools::fill_selection(&mut self.canvas, color, 1.0) {
@@ -748,10 +1055,63 @@ impl App {
     }
 
     pub fn delete_selection(&mut self) {
-        if let Some(diff) = tools::delete_selection(&mut self.canvas) {
+        if let Some(diff) = ops::delete_selection(&mut self.canvas) {
             self.push_tiles(Some(diff));
             self.notify("Cleared selection");
         }
+    }
+
+    pub fn copy_selection(&mut self) {
+        match ops::copy_selection(&self.canvas) {
+            Some(clip) => {
+                let (w, h) = (clip.width, clip.height);
+                self.clipboard = Some(clip);
+                self.notify(format!("Copied {} x {}", w, h));
+            }
+            None => self.notify("Nothing to copy"),
+        }
+    }
+
+    pub fn cut_selection(&mut self) {
+        let Some(clip) = ops::copy_selection(&self.canvas) else {
+            self.notify("Nothing to cut");
+            return;
+        };
+        self.clipboard = Some(clip);
+        if let Some(diff) = ops::delete_selection(&mut self.canvas) {
+            self.push_tiles(Some(diff));
+            self.notify("Cut");
+        } else {
+            self.notify("Selection is locked or empty");
+        }
+    }
+
+    pub fn paste_clipboard(&mut self) {
+        let Some(clip) = self.clipboard.clone() else {
+            self.notify("Clipboard is empty - copy a selection first");
+            return;
+        };
+        self.finish_layer_edit();
+        let x = ((self.canvas.width as i32 - clip.width as i32) / 2).max(0);
+        let y = ((self.canvas.height as i32 - clip.height as i32) / 2).max(0);
+        let before = self.canvas.snapshot();
+        if ops::paste_clipboard(&mut self.canvas, &clip, x, y).is_none() {
+            self.notify("Paste failed");
+            return;
+        }
+        let x1 = (x + clip.width as i32).min(self.canvas.width as i32);
+        let y1 = (y + clip.height as i32).min(self.canvas.height as i32);
+        self.canvas.selection = Selection::rect(
+            self.canvas.width,
+            self.canvas.height,
+            x as f32,
+            y as f32,
+            x1 as f32,
+            y1 as f32,
+        );
+        self.push_structural_snapshot(before);
+        self.select_tool(Tool::Move);
+        self.notify("Pasted - drag to position");
     }
 
     pub fn clear_selection(&mut self) {
@@ -761,7 +1121,7 @@ impl App {
 
     pub fn select_all(&mut self) {
         let (w, h) = (self.canvas.width, self.canvas.height);
-        self.canvas.selection = Some(doodle_core::selection::Selection::all(w, h));
+        self.canvas.selection = Some(Selection::all(w, h));
         self.notify("Selected all");
     }
 
@@ -769,9 +1129,18 @@ impl App {
         let (w, h) = (self.canvas.width, self.canvas.height);
         match self.canvas.selection.take() {
             Some(sel) => self.canvas.selection = Some(sel.inverted()),
-            None => self.canvas.selection = Some(doodle_core::selection::Selection::all(w, h)),
+            None => self.canvas.selection = Some(Selection::all(w, h)),
         }
         self.notify("Inverted selection");
+    }
+
+    pub fn cycle_gradient_type(&mut self) {
+        self.gradient_radial = !self.gradient_radial;
+        self.notify(if self.gradient_radial {
+            "Radial gradient"
+        } else {
+            "Linear gradient"
+        });
     }
 
     // ------------------------------------------------------------------
@@ -779,15 +1148,44 @@ impl App {
     // ------------------------------------------------------------------
 
     pub fn select_tool(&mut self, tool: Tool) {
+        if let Some(kind) = tool.brush_kind() {
+            self.select_brush_kind(kind);
+            return;
+        }
         if self.tool == tool {
             return;
         }
+        self.finish_layer_edit();
         self.tool = tool;
-        if let Some(kind) = tool.brush_kind() {
+        self.touch.reset();
+    }
+
+    pub fn select_group(&mut self, group: ToolGroup) {
+        let tool = match group {
+            ToolGroup::Brush => self.last_paint_tool,
+            _ => group.default_tool(),
+        };
+        self.select_tool(tool);
+    }
+
+    pub fn select_brush_kind(&mut self, kind: BrushKind) {
+        self.finish_layer_edit();
+        if self.brush != kind {
+            self.brush_cache.insert(self.brush, self.brush_params);
+            let params = self
+                .brush_cache
+                .get(&kind)
+                .copied()
+                .unwrap_or_else(|| BrushParams::for_kind(kind));
             self.brush = kind;
-            self.brush_params = BrushParams::for_kind(kind);
-            self.stroke = StrokeRuntime::new(kind, self.brush_params, self.primary, self.symmetry);
+            self.brush_params = params;
         }
+        let tool = Tool::from_brush(kind);
+        if kind.is_paint() {
+            self.last_paint_tool = tool;
+        }
+        self.tool = tool;
+        self.rebuild_stroke_runtime();
         self.touch.reset();
     }
 
@@ -882,6 +1280,7 @@ impl App {
     }
 
     pub fn close_dialog(&mut self) {
+        self.finish_layer_edit();
         if self.dialog == Dialog::Filters {
             self.cancel_filter_preview();
         }
@@ -926,6 +1325,132 @@ impl App {
         } else {
             self.notify("No change");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Canvas operations and move preview
+    // ------------------------------------------------------------------
+
+    pub fn canvas_rotate(&mut self, clockwise: bool) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        if ops::rotate_canvas(&mut self.canvas, clockwise) {
+            self.view = ViewState::default();
+            self.touch.reset();
+            self.resize_w = self.canvas.width;
+            self.resize_h = self.canvas.height;
+            self.push_structural_snapshot(before);
+            self.notify(if clockwise {
+                "Rotated canvas 90 deg clockwise"
+            } else {
+                "Rotated canvas 90 deg counter-clockwise"
+            });
+        }
+    }
+
+    pub fn canvas_flip(&mut self, horizontal: bool) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        let changed = if horizontal {
+            ops::flip_canvas_horizontal(&mut self.canvas)
+        } else {
+            ops::flip_canvas_vertical(&mut self.canvas)
+        };
+        if changed {
+            self.push_structural_snapshot(before);
+            self.notify(if horizontal {
+                "Flipped canvas horizontally"
+            } else {
+                "Flipped canvas vertically"
+            });
+        }
+    }
+
+    pub fn canvas_trim(&mut self) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        if ops::trim_transparent(&mut self.canvas) {
+            self.view = ViewState::default();
+            self.touch.reset();
+            self.resize_w = self.canvas.width;
+            self.resize_h = self.canvas.height;
+            self.push_structural_snapshot(before);
+            self.notify("Trimmed transparent edges");
+        } else {
+            self.notify("Nothing to trim");
+        }
+    }
+
+    pub fn canvas_resize(&mut self, w: u32, h: u32) {
+        self.finish_layer_edit();
+        let before = self.canvas.snapshot();
+        if ops::resize_canvas(&mut self.canvas, w, h) {
+            self.view = ViewState::default();
+            self.touch.reset();
+            self.resize_w = self.canvas.width;
+            self.resize_h = self.canvas.height;
+            self.push_structural_snapshot(before);
+            self.notify(format!("Resized canvas to {} x {}", w, h));
+        } else {
+            self.notify("Enter a different size between 1 and 8192");
+        }
+    }
+
+    pub fn begin_move(&mut self) {
+        self.finish_layer_edit();
+        self.move_base = Some(self.canvas.snapshot());
+        self.move_sel_base = self.canvas.selection.clone();
+        self.move_delta = (0, 0);
+    }
+
+    pub fn update_move(&mut self, dx: i32, dy: i32) {
+        if self.move_delta == (dx, dy) {
+            return;
+        }
+        let Some(base) = self.move_base.clone() else {
+            return;
+        };
+        let sel_base = self.move_sel_base.clone();
+        self.canvas.restore(&base);
+        if let Some(sel) = sel_base.clone() {
+            self.canvas.selection = Some(sel);
+        }
+        ops::translate_active(&mut self.canvas, dx, dy);
+        self.canvas.selection = sel_base
+            .as_ref()
+            .and_then(|s| s.translated(dx, dy));
+        self.move_delta = (dx, dy);
+        self.dirty = true;
+    }
+
+    pub fn finish_move(&mut self) -> bool {
+        let before = self.move_base.take();
+        let delta = self.move_delta;
+        self.move_sel_base = None;
+        self.move_delta = (0, 0);
+        if let Some(before) = before {
+            if delta != (0, 0) {
+                let after = self.canvas.snapshot();
+                self.history
+                    .push(HistoryEntry::Structural { before, after });
+                self.mark_dirty();
+                self.notify("Moved");
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn cancel_move(&mut self) {
+        let Some(base) = self.move_base.take() else {
+            self.move_delta = (0, 0);
+            self.move_sel_base = None;
+            return;
+        };
+        let sel_base = self.move_sel_base.take();
+        self.move_delta = (0, 0);
+        self.canvas.restore(&base);
+        self.canvas.selection = sel_base;
     }
 
     // ------------------------------------------------------------------
@@ -1004,8 +1529,14 @@ impl App {
 }
 
 pub fn blank_canvas(w: u32, h: u32) -> Canvas {
+    blank_canvas_with_bg(w, h, CanvasBg::White)
+}
+
+pub fn blank_canvas_with_bg(w: u32, h: u32, bg: CanvasBg) -> Canvas {
     let mut c = Canvas::new(w, h);
-    c.active_layer_mut().fill(Color::WHITE);
+    if let Some(color) = bg.fill() {
+        c.active_layer_mut().fill(color);
+    }
     c.mark_all_dirty();
     c
 }

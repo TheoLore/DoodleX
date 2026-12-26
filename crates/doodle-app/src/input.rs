@@ -37,6 +37,11 @@ pub enum TouchMode {
         start: [f32; 2],
         current: [f32; 2],
     },
+    Move {
+        pointer_id: i32,
+        start: [f32; 2],
+        last_delta: (i32, i32),
+    },
     CanvasNoop {
         pointer_id: i32,
     },
@@ -129,6 +134,9 @@ impl App {
             TouchMode::Stroke { .. } => {
                 self.stroke.cancel(&mut self.canvas);
             }
+            TouchMode::Move { .. } => {
+                self.cancel_move();
+            }
             _ => {}
         }
     }
@@ -181,6 +189,9 @@ impl App {
                 ) {
                     if matches!(self.touch.mode, TouchMode::Stroke { .. }) {
                         self.stroke.cancel(&mut self.canvas);
+                    }
+                    if matches!(self.touch.mode, TouchMode::Move { .. }) {
+                        self.cancel_move();
                     }
                     self.start_gesture(me);
                 }
@@ -246,6 +257,27 @@ impl App {
                                 start,
                                 current: c,
                             };
+                        }
+                    }
+                    TouchMode::Move {
+                        pointer_id,
+                        start,
+                        last_delta,
+                    } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            let delta = (
+                                (c[0] - start[0]).round() as i32,
+                                (c[1] - start[1]).round() as i32,
+                            );
+                            if delta != last_delta {
+                                self.update_move(delta.0, delta.1);
+                                self.touch.mode = TouchMode::Move {
+                                    pointer_id,
+                                    start,
+                                    last_delta: delta,
+                                };
+                            }
                         }
                     }
                     TouchMode::Gesture {
@@ -398,6 +430,20 @@ impl App {
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
+                    TouchMode::Move { pointer_id, start, .. } => {
+                        if action_pid == pointer_id {
+                            if let Some((pos_px, _)) = action_pos {
+                                let c = self.canvas_pt(pos_px);
+                                let delta = (
+                                    (c[0] - start[0]).round() as i32,
+                                    (c[1] - start[1]).round() as i32,
+                                );
+                                self.update_move(delta.0, delta.1);
+                            }
+                            self.finish_move();
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
                     TouchMode::CanvasNoop { pointer_id } => {
                         if action_pid == pointer_id {
                             self.touch.mode = TouchMode::Idle;
@@ -448,8 +494,7 @@ impl App {
         let mut mode = TouchMode::CanvasNoop { pointer_id };
 
         if let Some(kind) = self.tool.brush_kind() {
-            self.stroke = StrokeRuntime::new(self.brush, self.brush_params, self.primary, self.symmetry);
-            let _ = kind;
+            self.stroke = StrokeRuntime::new(kind, self.brush_params, self.primary, self.symmetry);
             self.stroke.begin(&mut self.canvas, c[0], c[1], pr);
             mode = TouchMode::Stroke { pointer_id };
         } else {
@@ -472,6 +517,14 @@ impl App {
                             current: c,
                         };
                     }
+                }
+                Tool::Move => {
+                    self.begin_move();
+                    mode = TouchMode::Move {
+                        pointer_id,
+                        start: c,
+                        last_delta: (0, 0),
+                    };
                 }
                 Tool::Eyedropper => {
                     if inside {
