@@ -57,6 +57,10 @@ pub enum TouchMode {
 pub struct TouchState {
     pub mode: TouchMode,
     pub egui_pos_px: Option<[f32; 2]>,
+    pub tap_start_time: f64,
+    pub tap_max_pointers: usize,
+    pub tap_start_positions: Vec<(i32, [f32; 2])>,
+    pub tap_moved: bool,
 }
 
 impl Default for TouchState {
@@ -64,6 +68,10 @@ impl Default for TouchState {
         Self {
             mode: TouchMode::Idle,
             egui_pos_px: None,
+            tap_start_time: 0.0,
+            tap_max_pointers: 0,
+            tap_start_positions: Vec::new(),
+            tap_moved: false,
         }
     }
 }
@@ -72,7 +80,22 @@ impl TouchState {
     pub fn reset(&mut self) {
         self.mode = TouchMode::Idle;
         self.egui_pos_px = None;
+        self.tap_start_time = 0.0;
+        self.tap_max_pointers = 0;
+        self.tap_start_positions.clear();
+        self.tap_moved = false;
     }
+
+    pub fn clear_tap(&mut self) {
+        self.tap_start_time = 0.0;
+        self.tap_max_pointers = 0;
+        self.tap_start_positions.clear();
+        self.tap_moved = false;
+    }
+}
+
+fn rect_contains(r: [f32; 4], p: [f32; 2]) -> bool {
+    p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
 }
 
 fn pointer_by_id(me: &MotionEvent<'_>, id: i32) -> Option<([f32; 2], f32)> {
@@ -139,6 +162,7 @@ impl App {
             }
             TouchMode::Stroke { .. } => {
                 self.stroke.cancel(&mut self.canvas);
+                self.ruler_anchor = None;
             }
             TouchMode::Move { .. } => {
                 self.cancel_move();
@@ -169,10 +193,17 @@ impl App {
                 if let Some((pos_px, pressure)) = action_pos {
                     self.cancel_current_mode();
                     self.touch.mode = TouchMode::Idle;
+                    self.touch.tap_start_time = time;
+                    self.touch.tap_max_pointers = n.max(1);
+                    self.touch.tap_start_positions = vec![(action_pid, pos_px)];
+                    self.touch.tap_moved = false;
                     let pt = self.ev_pt(pos_px);
+                    let exit_hit = self.fullscreen && rect_contains(self.fullscreen_exit_rect(), pt);
                     let outside = self.dialog != Dialog::None
+                        || exit_hit
                         || !self.transform().viewport_contains_pt(pt);
                     if outside {
+                        self.touch.clear_tap();
                         self.push_egui_pos(pos_px);
                         self.push_egui_button(pos_px, true);
                         self.touch.egui_pos_px = Some(pos_px);
@@ -189,6 +220,19 @@ impl App {
                 if self.dialog != Dialog::None {
                     return;
                 }
+                if !matches!(self.touch.mode, TouchMode::Egui { .. }) {
+                    self.touch.tap_max_pointers = self.touch.tap_max_pointers.max(n);
+                    if let Some((pos_px, _)) = action_pos {
+                        if !self
+                            .touch
+                            .tap_start_positions
+                            .iter()
+                            .any(|(id, _)| *id == action_pid)
+                        {
+                            self.touch.tap_start_positions.push((action_pid, pos_px));
+                        }
+                    }
+                }
                 if self.settings_multi_touch
                     && !matches!(
                         self.touch.mode,
@@ -197,6 +241,7 @@ impl App {
                 {
                     if matches!(self.touch.mode, TouchMode::Stroke { .. }) {
                         self.stroke.cancel(&mut self.canvas);
+                        self.ruler_anchor = None;
                     }
                     if matches!(self.touch.mode, TouchMode::Move { .. }) {
                         self.cancel_move();
@@ -205,6 +250,20 @@ impl App {
                 }
             }
             MotionAction::Move => {
+                if self.touch.tap_max_pointers >= 2 && !self.touch.tap_moved {
+                    let threshold = (16.0 * self.ppp).max(12.0);
+                    let th2 = threshold * threshold;
+                    for &(id, start_px) in &self.touch.tap_start_positions {
+                        if let Some((cur_px, _)) = pointer_by_id(me, id) {
+                            let dx = cur_px[0] - start_px[0];
+                            let dy = cur_px[1] - start_px[1];
+                            if dx * dx + dy * dy > th2 {
+                                self.touch.tap_moved = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 let mode = self.touch.mode.clone();
                 match mode {
                     TouchMode::Idle => {}
@@ -223,13 +282,15 @@ impl App {
                             for h in p.history() {
                                 if h.pointer_index() == idx {
                                     let c = self.canvas_pt([h.x(), h.y()]);
+                                    let (sx, sy) = self.snap_with_ruler(c[0], c[1]);
                                     let pr = if self.settings_pressure && h.pressure() > 0.0 { h.pressure() } else { 1.0 };
-                                    self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                                    self.stroke.extend(&mut self.canvas, sx, sy, pr);
                                 }
                             }
                             let c = self.canvas_pt([p.x(), p.y()]);
+                            let (sx, sy) = self.snap_with_ruler(c[0], c[1]);
                             let pr = if self.settings_pressure && p.pressure() > 0.0 { p.pressure() } else { 1.0 };
-                            self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                            self.stroke.extend(&mut self.canvas, sx, sy, pr);
                         }
                     }
                     TouchMode::RectSelect { pointer_id, start, .. } => {
@@ -339,8 +400,9 @@ impl App {
                     }
                 }
             }
-            MotionAction::PointerUp => {
+            MotionAction::Up | MotionAction::PointerUp => {
                 let mode = self.touch.mode.clone();
+                let is_last_finger = action == MotionAction::Up || n <= 1;
                 match mode {
                     TouchMode::Gesture { p1, p2, .. } => {
                         if action_pid == p1 || action_pid == p2 {
@@ -384,10 +446,12 @@ impl App {
                         if action_pid == pointer_id {
                             if let Some((pos_px, pressure)) = action_pos {
                                 let c = self.canvas_pt(pos_px);
+                                let (sx, sy) = self.snap_with_ruler(c[0], c[1]);
                                 let pr = if self.settings_pressure && pressure > 0.0 { pressure } else { 1.0 };
-                                self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                                self.stroke.extend(&mut self.canvas, sx, sy, pr);
                             }
                             let diff = self.stroke.finish(&mut self.canvas);
+                            self.ruler_anchor = None;
                             self.push_tiles(diff);
                             self.touch.mode = TouchMode::Idle;
                         }
@@ -497,11 +561,24 @@ impl App {
                         }
                     }
                     TouchMode::CanvasNoop { pointer_id } => {
-                        if action_pid == pointer_id {
+                        if action_pid == pointer_id || is_last_finger {
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
                     TouchMode::Idle => {}
+                }
+                if is_last_finger {
+                    let elapsed = time - self.touch.tap_start_time;
+                    let max_p = self.touch.tap_max_pointers;
+                    let moved = self.touch.tap_moved;
+                    self.touch.clear_tap();
+                    if self.dialog == Dialog::None && !moved && elapsed >= 0.0 && elapsed <= 0.30 {
+                        if max_p == 2 && self.settings_two_finger_undo {
+                            self.undo();
+                        } else if max_p == 3 && self.settings_three_finger_redo {
+                            self.redo();
+                        }
+                    }
                 }
             }
             MotionAction::Cancel | MotionAction::Outside => {
@@ -517,6 +594,7 @@ impl App {
     fn start_gesture(&mut self, me: &MotionEvent<'_>) {
         if self.canvas.edit_active() {
             self.stroke.cancel(&mut self.canvas);
+            self.ruler_anchor = None;
         }
         let n = me.pointer_count();
         if n < 2 {
@@ -546,8 +624,10 @@ impl App {
         let mut mode = TouchMode::CanvasNoop { pointer_id };
 
         if let Some(kind) = self.tool.brush_kind() {
+            self.ruler_anchor = Some((c[0], c[1]));
+            let (sx, sy) = self.snap_with_ruler(c[0], c[1]);
             self.stroke = StrokeRuntime::new(kind, self.brush_params, self.primary, self.symmetry);
-            self.stroke.begin(&mut self.canvas, c[0], c[1], pr);
+            self.stroke.begin(&mut self.canvas, sx, sy, pr);
             mode = TouchMode::Stroke { pointer_id };
         } else {
             match self.tool {
@@ -635,6 +715,9 @@ impl App {
             Keycode::Back => {
                 if self.dialog != Dialog::None {
                     self.close_dialog();
+                    true
+                } else if self.fullscreen {
+                    self.fullscreen = false;
                     true
                 } else if self.view.zoom != 1.0
                     || self.view.offset != [0.0, 0.0]

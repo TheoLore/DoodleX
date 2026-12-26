@@ -3,6 +3,7 @@ use doodle_core::brush::{BrushKind, BrushParams, Symmetry};
 use doodle_core::color::Color;
 use doodle_core::filter::FilterKind;
 use doodle_core::project::ProjectSort;
+use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
 
 use crate::input::TouchMode;
@@ -94,6 +95,8 @@ enum Icon {
     Swap,
     Trash,
     ChevronRight,
+    Ruler,
+    Fullscreen,
 }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egui::Color32) {
@@ -242,6 +245,19 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egu
         }
         Icon::ChevronRight => {
             line(&[(-0.25, -0.6), (0.35, 0.0), (-0.25, 0.6)]);
+        }
+        Icon::Ruler => {
+            closed(&[(-0.78, -0.32), (0.78, -0.32), (0.78, 0.32), (-0.78, 0.32)]);
+            line(&[(-0.46, -0.32), (-0.46, 0.0)]);
+            line(&[(-0.15, -0.32), (-0.15, 0.12)]);
+            line(&[(0.15, -0.32), (0.15, 0.0)]);
+            line(&[(0.46, -0.32), (0.46, 0.12)]);
+        }
+        Icon::Fullscreen => {
+            line(&[(-0.72, -0.28), (-0.72, -0.72), (-0.28, -0.72)]);
+            line(&[(0.28, -0.72), (0.72, -0.72), (0.72, -0.28)]);
+            line(&[(0.72, 0.28), (0.72, 0.72), (0.28, 0.72)]);
+            line(&[(-0.28, 0.72), (-0.72, 0.72), (-0.72, 0.28)]);
         }
     }
 }
@@ -941,8 +957,10 @@ fn set_visuals(ctx: &egui::Context) {
 
 pub fn show_ui(ctx: &egui::Context, app: &mut App) {
     set_visuals(ctx);
-    top_panel(ctx, app);
-    bottom_panel(ctx, app);
+    if !app.fullscreen {
+        top_panel(ctx, app);
+        bottom_panel(ctx, app);
+    }
     central_overlay(ctx, app);
     dialog_layer(ctx, app);
     toast(ctx, app);
@@ -962,18 +980,19 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                 ],
                 egui::Stroke::new(1.0_f32, OUTLINE_VAR),
             );
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+            ui.spacing_mut().item_spacing = egui::vec2(3.0, 0.0);
             ui.horizontal_centered(|ui| {
-                if icon_button(ui, Icon::Home, 36.0, false, true, None, "Home and gallery").clicked() {
+                let btn = 34.0;
+                if icon_button(ui, Icon::Home, btn, false, true, None, "Home and gallery").clicked() {
                     app.open_dialog(Dialog::Gallery);
                 }
-                if icon_button(ui, Icon::Undo, 36.0, false, app.history.can_undo(), None, "Undo").clicked() {
+                if icon_button(ui, Icon::Undo, btn, false, app.history.can_undo(), None, "Undo").clicked() {
                     app.undo();
                 }
-                if icon_button(ui, Icon::Redo, 36.0, false, app.history.can_redo(), None, "Redo").clicked() {
+                if icon_button(ui, Icon::Redo, btn, false, app.history.can_redo(), None, "Redo").clicked() {
                     app.redo();
                 }
-                let title_w = (ui.available_width() - 2.0 * 36.0 - 3.0 * 4.0 - 2.0).max(40.0);
+                let title_w = (ui.available_width() - 4.0 * btn - 4.0 * 3.0 - 2.0).max(40.0);
                 let (title_rect, title_resp) =
                     ui.allocate_exact_size(egui::vec2(title_w, 42.0), egui::Sense::click());
                 let p = ui.painter();
@@ -985,7 +1004,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(tx, title_rect.center().y - 7.0),
                     egui::Align2::LEFT_CENTER,
                     "DoodleX",
-                    egui::FontId::proportional(15.0),
+                    egui::FontId::proportional(14.5),
                     ON_SURF,
                 );
                 let sub = format!(
@@ -998,17 +1017,43 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(tx, title_rect.center().y + 9.0),
                     egui::Align2::LEFT_CENTER,
                     sub,
-                    egui::FontId::proportional(10.0),
+                    egui::FontId::proportional(9.5),
                     if app.dirty { PREVIEW } else { ON_SURF_VAR },
                 );
                 if title_resp.clicked() {
                     app.open_dialog(Dialog::Menu);
                 }
+                if icon_button(
+                    ui,
+                    Icon::Ruler,
+                    btn,
+                    app.dialog == Dialog::Ruler || app.ruler.is_active(),
+                    true,
+                    None,
+                    "Drawing rulers",
+                )
+                .clicked()
+                {
+                    app.open_dialog(Dialog::Ruler);
+                }
+                if icon_button(
+                    ui,
+                    Icon::Fullscreen,
+                    btn,
+                    app.fullscreen,
+                    true,
+                    None,
+                    "Fullscreen canvas",
+                )
+                .clicked()
+                {
+                    app.toggle_fullscreen();
+                }
                 let layer_count = app.canvas.layers.len().to_string();
                 if icon_button(
                     ui,
                     Icon::Layers,
-                    36.0,
+                    btn,
                     app.dialog == Dialog::Layers,
                     true,
                     Some(layer_count),
@@ -1021,7 +1066,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                 if icon_button(
                     ui,
                     Icon::More,
-                    36.0,
+                    btn,
                     matches!(app.dialog, Dialog::Menu | Dialog::Filters | Dialog::CanvasSetup),
                     true,
                     None,
@@ -1409,7 +1454,7 @@ fn overlay_pill(p: &egui::Painter, rect: egui::Rect, text: &str, text_color: egu
     );
 }
 
-fn central_overlay(ctx: &egui::Context, app: &App) {
+fn central_overlay(ctx: &egui::Context, app: &mut App) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(BG))
         .show(ctx, |ui| {
@@ -1542,10 +1587,49 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                 }
             }
 
+            if app.ruler.is_active() {
+                let w = app.canvas.width as f32;
+                let h = app.canvas.height as f32;
+                let ruler_col = egui::Color32::from_rgba_unmultiplied(76, 215, 246, 210);
+                let ruler_soft = egui::Color32::from_rgba_unmultiplied(76, 215, 246, 110);
+                match app.ruler.kind {
+                    RulerKind::Straight => {
+                        let (a, b) = app.ruler.line_segment(app.ruler.center, w, h);
+                        draw_canvas_segment(&p, &t, a, b, ruler_col, 1.8);
+                    }
+                    RulerKind::Parallel => {
+                        let (a, b) = app.ruler.line_segment(app.ruler.center, w, h);
+                        draw_canvas_segment(&p, &t, a, b, ruler_soft, 1.4);
+                        if let Some(anchor) = app.ruler_anchor {
+                            let (aa, ab) = app.ruler.line_segment(anchor, w, h);
+                            draw_canvas_segment(&p, &t, aa, ab, PREVIEW, 1.8);
+                        }
+                    }
+                    RulerKind::Circle | RulerKind::Ellipse => {
+                        let pts = app.ruler.curve_points(96);
+                        draw_canvas_path(&p, &t, &pts, true, egui::Color32::from_black_alpha(110), 3.6);
+                        draw_canvas_path(&p, &t, &pts, true, ruler_col, 1.8);
+                    }
+                    RulerKind::None => {}
+                }
+                let cp = t.canvas_to_screen_pt([app.ruler.center.0, app.ruler.center.1]);
+                let pc = egui::pos2(cp[0], cp[1]);
+                p.circle_stroke(pc, 7.0, egui::Stroke::new(1.5_f32, ruler_col));
+                p.line_segment([egui::pos2(pc.x - 11.0, pc.y), egui::pos2(pc.x + 11.0, pc.y)], egui::Stroke::new(1.2_f32, ruler_soft));
+                p.line_segment([egui::pos2(pc.x, pc.y - 11.0), egui::pos2(pc.x, pc.y + 11.0)], egui::Stroke::new(1.2_f32, ruler_soft));
+            }
+
+            let mut top_left_y = clip.top() + 10.0;
             if matches!(app.tool, Tool::Move) && app.move_delta != (0, 0) {
                 let text = format!("Move {}, {}", app.move_delta.0, app.move_delta.1);
-                let pill = egui::Rect::from_min_size(egui::pos2(clip.left() + 12.0, clip.top() + 10.0), egui::vec2(112.0, 26.0));
+                let pill = egui::Rect::from_min_size(egui::pos2(clip.left() + 12.0, top_left_y), egui::vec2(112.0, 26.0));
                 overlay_pill(&p, pill, &text, ON_SURF);
+                top_left_y += 32.0;
+            }
+            if app.ruler.is_active() {
+                let text = format!("Ruler: {}", app.ruler.kind.label());
+                let pill = egui::Rect::from_min_size(egui::pos2(clip.left() + 12.0, top_left_y), egui::vec2(118.0, 26.0));
+                overlay_pill(&p, pill, &text, PRIMARY);
             }
 
             if (app.view.zoom - 1.0).abs() > 0.005 || app.view.rotation.abs() > 0.005 {
@@ -1554,8 +1638,9 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                     app.view.zoom * 100.0,
                     app.view.rotation.to_degrees()
                 );
+                let pill_y = if app.fullscreen { clip.top() + 50.0 } else { clip.top() + 10.0 };
                 let pill = egui::Rect::from_min_size(
-                    egui::pos2(clip.right() - 128.0, clip.top() + 10.0),
+                    egui::pos2(clip.right() - 128.0, pill_y),
                     egui::vec2(116.0, 26.0),
                 );
                 overlay_pill(&p, pill, &text, ON_SURF_VAR);
@@ -1568,6 +1653,31 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                     egui::vec2(156.0, 26.0),
                 );
                 overlay_pill(&p, pill, text, ON_SURF_VAR);
+            }
+
+            if app.fullscreen {
+                let er = app.fullscreen_exit_rect();
+                let rect = egui::Rect::from_min_max(egui::pos2(er[0], er[1]), egui::pos2(er[2], er[3]));
+                let resp = ui.interact(rect, ui.id().with("fullscreen_exit"), egui::Sense::click());
+                let bg = if resp.is_pointer_button_down_on() {
+                    SURF_MAX
+                } else if resp.hovered() {
+                    SURF_HIGH
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(27, 34, 40, 220)
+                };
+                p.rect_filled(rect, egui::CornerRadius::same(16), bg);
+                p.rect_stroke(rect, egui::CornerRadius::same(16), egui::Stroke::new(1.0_f32, OUTLINE), egui::StrokeKind::Inside);
+                p.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Exit Full",
+                    egui::FontId::proportional(11.5),
+                    ON_SURF,
+                );
+                if resp.clicked() {
+                    app.fullscreen = false;
+                }
             }
         });
 }
@@ -1614,6 +1724,7 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::CanvasSetup => ("Canvas and View", "Resize, rotate and fit"),
         Dialog::Import => ("Import", "Add an image as a new layer"),
         Dialog::Selection => ("Selection and Clipboard", "Fill, move, copy and paste"),
+        Dialog::Ruler => ("Drawing Rulers", "Snap strokes to lines, circles and ellipses"),
         Dialog::Settings => ("Settings", "Gestures, input, canvas and storage"),
         Dialog::Help => ("Help", "Gestures and quick tips"),
         Dialog::None => ("", ""),
@@ -1718,6 +1829,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::CanvasSetup => canvas_setup_dialog(ui, app),
         Dialog::Import => import_dialog(ui, app),
         Dialog::Selection => selection_dialog(ui, app),
+        Dialog::Ruler => ruler_dialog(ui, app),
         Dialog::Settings => settings_dialog(ui, app),
         Dialog::Help => help_dialog(ui, app),
         Dialog::None => {}
@@ -1776,6 +1888,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Gallery and New Canvas", "Create, open and manage saved projects", Dialog::Gallery);
     menu_item(ui, app, "Canvas and View", "Resize, rotate, trim, zoom and rotation", Dialog::CanvasSetup);
     menu_item(ui, app, "Filters", "Live preview effects for the active layer", Dialog::Filters);
+    menu_item(ui, app, "Drawing Rulers", "Straight, parallel, circle and ellipse guides", Dialog::Ruler);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
     menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer", Dialog::Import);
     menu_item(ui, app, "Settings", "Gestures, input, canvas and storage", Dialog::Settings);
@@ -2902,11 +3015,92 @@ fn setting_toggle(ui: &mut egui::Ui, label: &str, desc: &str, value: &mut bool) 
     }
 }
 
+fn ruler_dialog(ui: &mut egui::Ui, app: &mut App) {
+    let cw = app.canvas.width as f32;
+    let ch = app.canvas.height as f32;
+    let max_r = cw.max(ch).max(64.0) * 0.9;
+
+    section_label(ui, "Ruler type");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for kind in RulerKind::ALL {
+            if chip(ui, kind.label(), app.ruler.kind == kind, true).clicked() {
+                app.ruler.kind = kind;
+                app.ruler_anchor = None;
+            }
+        }
+    });
+    ui.add_space(6.0);
+
+    if !app.ruler.is_active() {
+        hint_text(ui, "Choose a ruler to snap brush, eraser, smudge and blur strokes.");
+        ui.add_space(10.0);
+        if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
+            app.close_dialog();
+        }
+        return;
+    }
+
+    card(ui, |ui| {
+        if matches!(app.ruler.kind, RulerKind::Straight | RulerKind::Parallel | RulerKind::Ellipse) {
+            m3_slider(ui, "Angle", &mut app.ruler.angle_deg, -180.0, 180.0, ValFmt::Int, " deg");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                for deg in [-45.0_f32, 0.0, 45.0, 90.0] {
+                    let sel = (app.ruler.angle_deg - deg).abs() < 0.5;
+                    if chip(ui, &format!("{deg:.0} deg"), sel, true).clicked() {
+                        app.ruler.angle_deg = deg;
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+
+        if matches!(app.ruler.kind, RulerKind::Straight | RulerKind::Circle | RulerKind::Ellipse) {
+            m3_slider(ui, "Center X", &mut app.ruler.center.0, 0.0, cw, ValFmt::Int, " px");
+            m3_slider(ui, "Center Y", &mut app.ruler.center.1, 0.0, ch, ValFmt::Int, " px");
+        }
+
+        if matches!(app.ruler.kind, RulerKind::Circle | RulerKind::Ellipse) {
+            let label = if app.ruler.kind == RulerKind::Circle { "Radius" } else { "Radius X" };
+            m3_slider(ui, label, &mut app.ruler.radius_x, 16.0, max_r, ValFmt::Int, " px");
+        }
+
+        if app.ruler.kind == RulerKind::Ellipse {
+            m3_slider(ui, "Radius Y", &mut app.ruler.radius_y, 16.0, max_r, ValFmt::Int, " px");
+        }
+
+        if app.ruler.kind == RulerKind::Parallel {
+            hint_text(ui, "Every stroke snaps parallel to the guide line from where you touch down.");
+        }
+    });
+
+    ui.add_space(8.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(ui, "Center", BtnKind::Tonal, true, egui::vec2(half, 36.0), 12.5).clicked() {
+            app.ruler.center_on(app.canvas.width, app.canvas.height);
+        }
+        if m3_button_sized(ui, "Reset", BtnKind::Outlined, true, egui::vec2(half, 36.0), 12.5).clicked() {
+            app.ruler.reset_geometry(app.canvas.width, app.canvas.height);
+        }
+    });
+    ui.add_space(6.0);
+    if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
+        app.close_dialog();
+    }
+}
+
 fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
     section_label(ui, "Touch and input");
     setting_toggle(ui, "Multi-touch gestures", "Two-finger pinch zoom, twist rotate and pan", &mut app.settings_multi_touch);
     ui.add_space(5.0);
     setting_toggle(ui, "Twist to rotate", "Rotation from two-finger twist (needs multi-touch)", &mut app.settings_rotation);
+    ui.add_space(5.0);
+    setting_toggle(ui, "Two-finger tap undo", "Quickly tap with two fingers to undo", &mut app.settings_two_finger_undo);
+    ui.add_space(5.0);
+    setting_toggle(ui, "Three-finger tap redo", "Quickly tap with three fingers to redo", &mut app.settings_three_finger_redo);
     ui.add_space(5.0);
     setting_toggle(ui, "Pressure sensitivity", "Stylus pressure scales brush size and opacity", &mut app.settings_pressure);
     ui.add_space(8.0);

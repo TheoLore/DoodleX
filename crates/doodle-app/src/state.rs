@@ -15,6 +15,7 @@ use doodle_core::project::{
     list_projects, load_project, new_project_id, project_exists, rename_project, save_project,
     save_project_named, sort_projects, ProjectInfo, ProjectSort,
 };
+use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
 use doodle_core::tools::{self, FillOptions};
 
@@ -303,6 +304,7 @@ pub enum Dialog {
     CanvasSetup,
     Import,
     Selection,
+    Ruler,
     Settings,
     Help,
 }
@@ -406,6 +408,8 @@ pub struct App {
     pub recent_colors: Vec<Color>,
     pub symmetry: Symmetry,
     pub radial_count: u8,
+    pub ruler: Ruler,
+    pub ruler_anchor: Option<(f32, f32)>,
     pub stroke: StrokeRuntime,
     pub fill_opts: FillOptions,
     pub gradient_radial: bool,
@@ -463,6 +467,9 @@ pub struct App {
     pub settings_grid_step: u32,
     pub settings_autosave: bool,
     pub settings_compact: bool,
+    pub settings_two_finger_undo: bool,
+    pub settings_three_finger_redo: bool,
+    pub fullscreen: bool,
     pub shape_filled: bool,
 
     pub egui_events: Vec<egui::Event>,
@@ -470,11 +477,41 @@ pub struct App {
 }
 
 impl App {
+    pub fn top_h(&self) -> f32 {
+        if self.fullscreen {
+            0.0
+        } else {
+            TOP_H
+        }
+    }
+
     pub fn bottom_h(&self) -> f32 {
-        if self.settings_compact {
+        if self.fullscreen {
+            0.0
+        } else if self.settings_compact {
             132.0
         } else {
             BOTTOM_H
+        }
+    }
+
+    pub fn fullscreen_exit_rect(&self) -> [f32; 4] {
+        let w = self.screen_pt[0].max(120.0);
+        [w - 94.0, 12.0, w - 12.0, 44.0]
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        if self.fullscreen && self.dialog != Dialog::None {
+            self.close_dialog();
+        }
+    }
+
+    pub fn snap_with_ruler(&self, x: f32, y: f32) -> (f32, f32) {
+        if self.ruler.is_active() {
+            self.ruler.snap(x, y, self.ruler_anchor)
+        } else {
+            (x, y)
         }
     }
 
@@ -541,6 +578,8 @@ impl App {
             recent_colors: default_recent(),
             symmetry: Symmetry::None,
             radial_count: 6,
+            ruler: Ruler::centered(canvas_w, canvas_h),
+            ruler_anchor: None,
             stroke: StrokeRuntime::new(brush, brush_params, primary, Symmetry::None),
             fill_opts,
             gradient_radial: false,
@@ -593,6 +632,9 @@ impl App {
             settings_grid_step: 64,
             settings_autosave: true,
             settings_compact: false,
+            settings_two_finger_undo: true,
+            settings_three_finger_redo: true,
+            fullscreen: false,
             shape_filled: false,
             egui_events: Vec::new(),
             touch: TouchState::default(),
@@ -690,6 +732,8 @@ impl App {
         self.layer_thumbs.clear();
         self.resize_w = self.canvas.width;
         self.resize_h = self.canvas.height;
+        self.ruler.center_on(self.canvas.width, self.canvas.height);
+        self.ruler_anchor = None;
         self.dirty = false;
         self.touch.reset();
     }
@@ -1570,7 +1614,7 @@ impl App {
 
     pub fn transform(&self) -> CanvasTransform {
         let vp_x0 = 0.0f32;
-        let vp_y0 = TOP_H;
+        let vp_y0 = self.top_h();
         let vp_x1 = self.screen_pt[0].max(1.0);
         let vp_y1 = (self.screen_pt[1] - self.bottom_h()).max(vp_y0 + 1.0);
         let vw = (vp_x1 - vp_x0).max(1.0);
@@ -1616,9 +1660,10 @@ impl App {
     }
 
     pub fn zoom_by(&mut self, factor: f32) {
+        let top = self.top_h();
         let center = [
             self.screen_pt[0] * 0.5,
-            TOP_H + (self.screen_pt[1] - TOP_H - self.bottom_h()).max(1.0) * 0.5,
+            top + (self.screen_pt[1] - top - self.bottom_h()).max(1.0) * 0.5,
         ];
         let z = self.view.zoom * factor;
         let r = self.view.rotation;
