@@ -2,6 +2,7 @@ use doodle_core::blend::BlendMode;
 use doodle_core::brush::{BrushKind, BrushParams, Symmetry};
 use doodle_core::color::Color;
 use doodle_core::filter::FilterKind;
+use doodle_core::project::ProjectSort;
 use doodle_core::selection::SelectionMode;
 
 use crate::input::TouchMode;
@@ -1722,6 +1723,10 @@ enum GalleryAction {
     AskDelete(String),
     ConfirmDelete(String),
     CancelConfirm,
+    AskRename(String),
+    ConfirmRename(String),
+    CancelRename,
+    Duplicate(String),
 }
 
 fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
@@ -1778,6 +1783,50 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
     }
 
     section_label(ui, &format!("Saved projects ({})", app.gallery.len()));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (mode, label) in [
+            (ProjectSort::Recent, "Recent"),
+            (ProjectSort::Oldest, "Oldest"),
+            (ProjectSort::Name, "Name"),
+            (ProjectSort::Size, "Size"),
+        ] {
+            if chip(ui, label, app.gallery_sort == mode, true).clicked() {
+                app.set_gallery_sort(mode);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    let mut action: Option<GalleryAction> = None;
+    if let Some(target) = app.rename_target.clone() {
+        card(ui, |ui| {
+            ui.label(egui::RichText::new(format!("Rename: {}", truncate(&target, 24))).size(12.0).strong().color(PRIMARY));
+            ui.label(egui::RichText::new(format!("Name: {}", app.rename_buf)).size(16.0).color(ON_SURF));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                for ch in " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".chars() {
+                    if m3_small_button(ui, if ch == ' ' { "Sp" } else { &ch.to_string() }, BtnKind::Tonal, app.rename_buf.len() < 48).clicked() {
+                        app.rename_buf.push(ch);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if m3_small_button(ui, "Del", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
+                    app.rename_buf.pop();
+                }
+                if m3_small_button(ui, "Clear", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
+                    app.rename_buf.clear();
+                }
+                if m3_small_button(ui, "Save", BtnKind::Filled, !app.rename_buf.trim().is_empty()).clicked() {
+                    action = Some(GalleryAction::ConfirmRename(target.clone()));
+                }
+                if m3_small_button(ui, "Cancel", BtnKind::Outlined, true).clicked() {
+                    action = Some(GalleryAction::CancelRename);
+                }
+            });
+        });
+    }
     let pages = app.gallery_pages();
     if pages > 1 {
         ui.horizontal(|ui| {
@@ -1801,7 +1850,6 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
         let card_w = ((avail - 8.0) * 0.5).max(128.0);
         let start = app.gallery_page * GALLERY_PAGE_SIZE;
         let end = (start + GALLERY_PAGE_SIZE).min(app.gallery.len());
-        let mut action: Option<GalleryAction> = None;
         egui::Grid::new("gallery_grid")
             .num_columns(2)
             .spacing(egui::vec2(8.0, 8.0))
@@ -1838,7 +1886,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                             }
                             ui.add_space(6.0);
                             ui.label(
-                                egui::RichText::new(truncate(&id, if is_current { 18 } else { 22 }))
+                                egui::RichText::new(truncate(entry.info.display_name(), if is_current { 18 } else { 22 }))
                                     .size(11.5)
                                     .strong()
                                     .color(if is_current { PRIMARY } else { ON_SURF }),
@@ -1862,6 +1910,12 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     if m3_small_button(ui, "Open", BtnKind::Tonal, true).clicked() {
                                         card_action = Some(GalleryAction::Open(id.clone()));
+                                    }
+                                    if m3_small_button(ui, "Rename", BtnKind::Outlined, true).clicked() {
+                                        card_action = Some(GalleryAction::AskRename(id.clone()));
+                                    }
+                                    if m3_small_button(ui, "Copy", BtnKind::Outlined, true).clicked() {
+                                        card_action = Some(GalleryAction::Duplicate(id.clone()));
                                     }
                                     if m3_small_button(ui, "Delete", BtnKind::Outlined, true).clicked() {
                                         card_action = Some(GalleryAction::AskDelete(id.clone()));
@@ -1894,6 +1948,26 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             }
             Some(GalleryAction::CancelConfirm) => {
                 app.confirm_delete = None;
+            }
+            Some(GalleryAction::AskRename(id)) => {
+                app.rename_target = Some(id);
+                app.rename_buf = app
+                    .gallery
+                    .iter()
+                    .find(|g| g.info.id == app.rename_target.as_deref().unwrap_or(""))
+                    .map(|g| g.info.display_name().to_string())
+                    .unwrap_or_default();
+            }
+            Some(GalleryAction::ConfirmRename(id)) => {
+                let name = app.rename_buf.clone();
+                app.rename_gallery_project(&id, &name);
+            }
+            Some(GalleryAction::CancelRename) => {
+                app.rename_target = None;
+                app.rename_buf.clear();
+            }
+            Some(GalleryAction::Duplicate(id)) => {
+                app.duplicate_gallery_project(&id);
             }
             None => {}
         }

@@ -11,8 +11,9 @@ use doodle_core::filter::{apply_filter, FilterKind, FilterParams};
 use doodle_core::history::{History, HistoryEntry};
 use doodle_core::ops::{self, Clipboard};
 use doodle_core::project::{
-    delete_project, export_jpeg, export_png, fit_center_rgba, import_image_file, list_projects,
-    load_project, new_project_id, project_exists, save_project, ProjectInfo,
+    delete_project, duplicate_project, export_jpeg, export_png, fit_center_rgba, import_image_file,
+    list_projects, load_project, new_project_id, project_exists, rename_project, save_project,
+    save_project_named, sort_projects, ProjectInfo, ProjectSort,
 };
 use doodle_core::selection::{Selection, SelectionMode};
 use doodle_core::tools::{self, FillOptions};
@@ -406,6 +407,9 @@ pub struct App {
     pub dialog: Dialog,
     pub gallery: Vec<GalleryEntry>,
     pub gallery_page: usize,
+    pub gallery_sort: ProjectSort,
+    pub rename_target: Option<String>,
+    pub rename_buf: String,
     pub new_w: u32,
     pub new_h: u32,
     pub new_bg: CanvasBg,
@@ -516,6 +520,9 @@ impl App {
             dialog: Dialog::None,
             gallery: Vec::new(),
             gallery_page: 0,
+            gallery_sort: ProjectSort::Recent,
+            rename_target: None,
+            rename_buf: String::new(),
             new_w: 1080,
             new_h: 1920,
             new_bg: CanvasBg::White,
@@ -654,7 +661,8 @@ impl App {
             n += 1;
         }
         let mut canvas = blank_canvas_with_bg(w.clamp(64, 4096), h.clamp(64, 4096), self.new_bg);
-        match save_project(&self.projects_dir, &id, &mut canvas, now) {
+        let display = format!("Artwork {}", now % 100000);
+        match save_project_named(&self.projects_dir, &id, &mut canvas, now, &display) {
             Ok(()) => {
                 self.install_canvas(canvas, id);
                 self.notify("New canvas created");
@@ -713,8 +721,42 @@ impl App {
         self.notify("Project deleted");
     }
 
+    pub fn rename_gallery_project(&mut self, id: &str, name: &str) {
+        if let Err(e) = rename_project(&self.projects_dir, id, name) {
+            self.notify(format!("Rename failed: {e}"));
+        } else {
+            self.notify("Project renamed");
+        }
+        self.rename_target = None;
+        self.rename_buf.clear();
+        self.reload_gallery();
+    }
+
+    pub fn duplicate_gallery_project(&mut self, id: &str) {
+        let now = now_ms();
+        let mut dst = new_project_id(now);
+        let mut n = 1u64;
+        while project_exists(&self.projects_dir, &dst) {
+            dst = format!("p_{}_{}", now, n);
+            n += 1;
+        }
+        if let Err(e) = duplicate_project(&self.projects_dir, id, &dst) {
+            self.notify(format!("Duplicate failed: {e}"));
+        } else {
+            self.notify("Project duplicated");
+        }
+        self.reload_gallery();
+    }
+
+    pub fn set_gallery_sort(&mut self, mode: ProjectSort) {
+        self.gallery_sort = mode;
+        self.reload_gallery();
+    }
+
     pub fn reload_gallery(&mut self) {
-        self.gallery = list_projects(&self.projects_dir)
+        let mut list = list_projects(&self.projects_dir);
+        sort_projects(&mut list, self.gallery_sort);
+        self.gallery = list
             .into_iter()
             .map(|info| GalleryEntry { info, thumb: None })
             .collect();

@@ -36,6 +36,8 @@ pub struct ProjectMeta {
     pub next_layer_id: u64,
     pub layers: Vec<LayerMeta>,
     pub updated_at: u64,
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +52,57 @@ pub struct ProjectInfo {
     pub id: String,
     pub meta: ProjectMeta,
     pub thumbnail: Option<Thumbnail>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSort {
+    Recent,
+    Oldest,
+    Name,
+    Size,
+}
+
+impl ProjectInfo {
+    pub fn display_name(&self) -> &str {
+        let name = self.meta.name.trim();
+        if name.is_empty() {
+            &self.id
+        } else {
+            name
+        }
+    }
+
+    pub fn pixel_count(&self) -> u64 {
+        self.meta.width as u64 * self.meta.height as u64
+    }
+}
+
+pub fn sort_projects(list: &mut [ProjectInfo], mode: ProjectSort) {
+    match mode {
+        ProjectSort::Recent => list.sort_by(|a, b| {
+            b.meta
+                .updated_at
+                .cmp(&a.meta.updated_at)
+                .then_with(|| a.display_name().cmp(b.display_name()))
+        }),
+        ProjectSort::Oldest => list.sort_by(|a, b| {
+            a.meta
+                .updated_at
+                .cmp(&b.meta.updated_at)
+                .then_with(|| a.display_name().cmp(b.display_name()))
+        }),
+        ProjectSort::Name => list.sort_by(|a, b| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+                .then_with(|| b.meta.updated_at.cmp(&a.meta.updated_at))
+        }),
+        ProjectSort::Size => list.sort_by(|a, b| {
+            b.pixel_count()
+                .cmp(&a.pixel_count())
+                .then_with(|| b.meta.updated_at.cmp(&a.meta.updated_at))
+        }),
+    }
 }
 
 fn layer_file(id: u64) -> String {
@@ -244,8 +297,38 @@ pub fn project_exists(root: &Path, id: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn clean_project_name(name: &str, fallback: &str) -> String {
+    let trimmed: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let trimmed = trimmed.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Save a project (layer PNGs, flattened composite, thumbnail and metadata).
 pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64) -> Result<(), String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    let name = load_meta(&dir)
+        .ok()
+        .map(|m| m.name)
+        .unwrap_or_else(|| id.to_string());
+    save_project_named(root, id, canvas, updated_at, &name)
+}
+
+/// Save a project with an explicit display name.
+pub fn save_project_named(
+    root: &Path,
+    id: &str,
+    canvas: &mut Canvas,
+    updated_at: u64,
+    name: &str,
+) -> Result<(), String> {
     let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| err_str("create project dir", e))?;
     canvas.recomposite_all();
@@ -278,6 +361,7 @@ pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64)
         next_layer_id: canvas.next_layer_id,
         layers: metas,
         updated_at,
+        name: clean_project_name(name, id),
     };
     let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
     let tmp = dir.join("project.json.tmp");
@@ -385,6 +469,57 @@ pub fn delete_project(root: &Path, id: &str) -> Result<(), String> {
         return Ok(());
     }
     fs::remove_dir_all(&dir).map_err(|e| err_str("delete project", e))
+}
+
+pub fn rename_project(root: &Path, id: &str, name: &str) -> Result<(), String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    let mut meta = load_meta(&dir)?;
+    meta.name = clean_project_name(name, id);
+    let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
+    let tmp = dir.join("project.json.tmp");
+    fs::write(&tmp, json).map_err(|e| err_str("write meta", e))?;
+    fs::rename(&tmp, dir.join(META_FILE)).map_err(|e| err_str("rename meta", e))?;
+    Ok(())
+}
+
+pub fn duplicate_project(root: &Path, src_id: &str, dst_id: &str) -> Result<(), String> {
+    let src = project_dir(root, src_id).ok_or_else(|| "invalid source project id".to_string())?;
+    let dst = project_dir(root, dst_id).ok_or_else(|| "invalid destination project id".to_string())?;
+    if !src.join(META_FILE).is_file() {
+        return Err("source project does not exist".into());
+    }
+    if dst.exists() {
+        return Err("destination project already exists".into());
+    }
+    let mut meta = load_meta(&src)?;
+    fs::create_dir_all(&dst).map_err(|e| err_str("create project dir", e))?;
+    for entry in fs::read_dir(&src).map_err(|e| err_str("read project dir", e))? {
+        let entry = entry.map_err(|e| err_str("read project entry", e))?;
+        let name = entry.file_name();
+        if name == "project.json.tmp" {
+            continue;
+        }
+        if entry.path().is_file() {
+            fs::copy(entry.path(), dst.join(&name)).map_err(|e| err_str("copy project file", e))?;
+        }
+    }
+    let base = if meta.name.trim().is_empty() {
+        src_id.to_string()
+    } else {
+        meta.name.clone()
+    };
+    meta.name = clean_project_name(&format!("{} copy", base), dst_id);
+    meta.updated_at = now_ms_u64();
+    let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
+    fs::write(dst.join(META_FILE), json).map_err(|e| err_str("write meta", e))?;
+    Ok(())
+}
+
+fn now_ms_u64() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn ensure_parent(path: &Path) -> Result<(), String> {
@@ -525,6 +660,40 @@ mod tests {
         assert!(!project_exists(&root, "p_1"));
         assert!(list_projects(&root).is_empty());
         assert!(delete_project(&root, "../evil").is_err());
+    }
+
+    #[test]
+    fn rename_duplicate_and_sort_projects() {
+        let tmp = TempDir::new();
+        let root = tmp.0.join("projects");
+        let mut c = Canvas::new(32, 24);
+        c.active_layer_mut().fill(Color::rgb(10, 20, 30));
+        save_project_named(&root, "p_1", &mut c, 1000, "Zebra").unwrap();
+        save_project_named(&root, "p_2", &mut c, 2000, "Apple").unwrap();
+
+        rename_project(&root, "p_1", "Sunset").unwrap();
+        let list = list_projects(&root);
+        assert_eq!(list.iter().find(|p| p.id == "p_1").unwrap().display_name(), "Sunset");
+        assert!(rename_project(&root, "../evil", "X").is_err());
+
+        duplicate_project(&root, "p_1", "p_3").unwrap();
+        assert!(project_exists(&root, "p_3"));
+        assert!(duplicate_project(&root, "p_1", "p_3").is_err());
+        let loaded = load_project(&root, "p_3").unwrap();
+        assert_eq!(loaded.width, 32);
+        assert_eq!(loaded.active_layer().pixel(1, 1), Color::rgb(10, 20, 30));
+        assert_eq!(
+            list_projects(&root).iter().find(|p| p.id == "p_3").unwrap().display_name(),
+            "Sunset copy"
+        );
+
+        let mut list = list_projects(&root);
+        sort_projects(&mut list, ProjectSort::Name);
+        assert_eq!(list[0].display_name(), "Apple");
+        assert_eq!(list[1].display_name(), "Sunset");
+        assert_eq!(list[2].display_name(), "Sunset copy");
+        sort_projects(&mut list, ProjectSort::Oldest);
+        assert_eq!(list[0].id, "p_1");
     }
 
     #[test]
