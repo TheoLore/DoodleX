@@ -578,10 +578,8 @@ pub fn apply_filter(canvas: &mut Canvas, kind: FilterKind, params: FilterParams)
                     let y = py as isize;
                     let sum = -2.0 * lum(x - 1, y - 1)
                         - lum(x, y - 1)
-                        + lum(x + 1, y - 1)
                         - lum(x - 1, y)
                         + lum(x + 1, y)
-                        + lum(x - 1, y + 1)
                         + lum(x, y + 1)
                         + 2.0 * lum(x + 1, y + 1);
                     let v = clamp_u8(128.0 + sum * 0.35 * params.a.clamp(0.0, 2.0));
