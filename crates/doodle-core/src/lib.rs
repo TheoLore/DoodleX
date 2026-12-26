@@ -1,0 +1,23 @@
+//! Pure Rust painting engine used by the DoodleX Android app.
+//!
+//! Everything here is platform independent (no Android / GL dependencies) so it can be
+//! unit-tested on any host.
+
+pub mod blend;
+pub mod brush;
+pub mod canvas;
+pub mod color;
+pub mod filter;
+pub mod history;
+pub mod layer;
+pub mod project;
+pub mod selection;
+pub mod tools;
+
+pub use blend::BlendMode;
+pub use brush::{BrushKind, BrushParams, StrokeRuntime, Symmetry};
+pub use canvas::{Canvas, CanvasSnapshot, TileDiff};
+pub use color::Color;
+pub use history::{History, HistoryEntry};
+pub use layer::Layer;
+pub use selection::Selection;

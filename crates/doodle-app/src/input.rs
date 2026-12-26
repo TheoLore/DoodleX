@@ -1,0 +1,540 @@
+use std::f32::consts::TAU;
+
+use android_activity::input::{KeyAction, Keycode, KeyEvent, MotionAction, MotionEvent};
+use doodle_core::brush::StrokeRuntime;
+use doodle_core::selection::Selection;
+use doodle_core::tools;
+
+use crate::state::{App, Dialog, Tool};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TouchMode {
+    Idle,
+    Egui {
+        pointer_id: i32,
+        down: bool,
+    },
+    Stroke {
+        pointer_id: i32,
+    },
+    Gesture {
+        p1: i32,
+        p2: i32,
+        last_dist: f32,
+        last_angle: f32,
+    },
+    RectSelect {
+        pointer_id: i32,
+        start: [f32; 2],
+        current: [f32; 2],
+    },
+    Lasso {
+        pointer_id: i32,
+        points: Vec<(f32, f32)>,
+    },
+    Gradient {
+        pointer_id: i32,
+        start: [f32; 2],
+        current: [f32; 2],
+    },
+    CanvasNoop {
+        pointer_id: i32,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct TouchState {
+    pub mode: TouchMode,
+    pub egui_pos_px: Option<[f32; 2]>,
+}
+
+impl Default for TouchState {
+    fn default() -> Self {
+        Self {
+            mode: TouchMode::Idle,
+            egui_pos_px: None,
+        }
+    }
+}
+
+impl TouchState {
+    pub fn reset(&mut self) {
+        self.mode = TouchMode::Idle;
+        self.egui_pos_px = None;
+    }
+}
+
+fn pointer_by_id(me: &MotionEvent<'_>, id: i32) -> Option<([f32; 2], f32)> {
+    for i in 0..me.pointer_count() {
+        let p = me.pointer_at_index(i);
+        if p.pointer_id() == id {
+            return Some(([p.x(), p.y()], p.pressure()));
+        }
+    }
+    None
+}
+
+fn norm_angle(mut a: f32) -> f32 {
+    while a > TAU * 0.5 {
+        a -= TAU;
+    }
+    while a < -TAU * 0.5 {
+        a += TAU;
+    }
+    a
+}
+
+impl App {
+    fn ev_pt(&self, p_px: [f32; 2]) -> [f32; 2] {
+        [p_px[0] / self.ppp, p_px[1] / self.ppp]
+    }
+
+    fn canvas_pt(&self, p_px: [f32; 2]) -> [f32; 2] {
+        let pt = self.ev_pt(p_px);
+        self.screen_to_canvas_pt(pt)
+    }
+
+    fn push_egui_pos(&mut self, p_px: [f32; 2]) {
+        let pt = self.ev_pt(p_px);
+        self.egui_events
+            .push(egui::Event::PointerMoved(egui::pos2(pt[0], pt[1])));
+    }
+
+    fn push_egui_button(&mut self, p_px: [f32; 2], pressed: bool) {
+        let pt = self.ev_pt(p_px);
+        self.egui_events.push(egui::Event::PointerButton {
+            pos: egui::pos2(pt[0], pt[1]),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+
+    fn push_egui_gone(&mut self) {
+        self.egui_events.push(egui::Event::PointerGone);
+    }
+
+    fn cancel_current_mode(&mut self) {
+        let old = std::mem::replace(&mut self.touch.mode, TouchMode::Idle);
+        match old {
+            TouchMode::Egui { down, .. } => {
+                if down {
+                    if let Some(p) = self.touch.egui_pos_px {
+                        self.push_egui_button(p, false);
+                    }
+                    self.push_egui_gone();
+                }
+                self.touch.egui_pos_px = None;
+            }
+            TouchMode::Stroke { .. } => {
+                self.stroke.cancel(&mut self.canvas);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn handle_motion(&mut self, me: &MotionEvent<'_>, time: f64) {
+        self.time = time;
+        let action = me.action();
+        let n = me.pointer_count();
+        let action_index = me.pointer_index().min(n.saturating_sub(1));
+        let action_pid = if n > 0 {
+            me.pointer_at_index(action_index).pointer_id()
+        } else {
+            -1
+        };
+        let action_pos = if n > 0 {
+            let p = me.pointer_at_index(action_index);
+            Some(([p.x(), p.y()], p.pressure()))
+        } else {
+            None
+        };
+
+        match action {
+            MotionAction::Down => {
+                if let Some((pos_px, pressure)) = action_pos {
+                    self.cancel_current_mode();
+                    self.touch.mode = TouchMode::Idle;
+                    let pt = self.ev_pt(pos_px);
+                    let outside = self.dialog != Dialog::None
+                        || !self.transform().viewport_contains_pt(pt);
+                    if outside {
+                        self.push_egui_pos(pos_px);
+                        self.push_egui_button(pos_px, true);
+                        self.touch.egui_pos_px = Some(pos_px);
+                        self.touch.mode = TouchMode::Egui {
+                            pointer_id: action_pid,
+                            down: true,
+                        };
+                    } else {
+                        self.begin_canvas_pointer(action_pid, pos_px, pressure);
+                    }
+                }
+            }
+            MotionAction::PointerDown => {
+                if self.dialog != Dialog::None {
+                    return;
+                }
+                if !matches!(
+                    self.touch.mode,
+                    TouchMode::Egui { .. } | TouchMode::Idle | TouchMode::Gesture { .. }
+                ) {
+                    if matches!(self.touch.mode, TouchMode::Stroke { .. }) {
+                        self.stroke.cancel(&mut self.canvas);
+                    }
+                    self.start_gesture(me);
+                }
+            }
+            MotionAction::Move => {
+                let mode = self.touch.mode.clone();
+                match mode {
+                    TouchMode::Idle => {}
+                    TouchMode::CanvasNoop { .. } => {}
+                    TouchMode::Egui { pointer_id, down } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            if down {
+                                self.push_egui_pos(pos_px);
+                                self.touch.egui_pos_px = Some(pos_px);
+                            }
+                        }
+                    }
+                    TouchMode::Stroke { pointer_id } => {
+                        if let Some(idx) = (0..n).find(|&i| me.pointer_at_index(i).pointer_id() == pointer_id) {
+                            let p = me.pointer_at_index(idx);
+                            for h in p.history() {
+                                if h.pointer_index() == idx {
+                                    let c = self.canvas_pt([h.x(), h.y()]);
+                                    let pr = if h.pressure() > 0.0 { h.pressure() } else { 1.0 };
+                                    self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                                }
+                            }
+                            let c = self.canvas_pt([p.x(), p.y()]);
+                            let pr = if p.pressure() > 0.0 { p.pressure() } else { 1.0 };
+                            self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                        }
+                    }
+                    TouchMode::RectSelect { pointer_id, start, .. } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            self.touch.mode = TouchMode::RectSelect {
+                                pointer_id,
+                                start,
+                                current: c,
+                            };
+                        }
+                    }
+                    TouchMode::Lasso { pointer_id, mut points } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            let add = match points.last() {
+                                Some(&(lx, ly)) => {
+                                    (c[0] - lx) * (c[0] - lx) + (c[1] - ly) * (c[1] - ly) > 4.0
+                                }
+                                None => true,
+                            };
+                            if add && points.len() < 4096 {
+                                points.push((c[0], c[1]));
+                            }
+                            self.touch.mode = TouchMode::Lasso { pointer_id, points };
+                        }
+                    }
+                    TouchMode::Gradient { pointer_id, start, .. } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            self.touch.mode = TouchMode::Gradient {
+                                pointer_id,
+                                start,
+                                current: c,
+                            };
+                        }
+                    }
+                    TouchMode::Gesture {
+                        p1,
+                        p2,
+                        last_dist,
+                        last_angle,
+                    } => {
+                        let Some((pos1, _)) = pointer_by_id(me, p1) else {
+                            return;
+                        };
+                        let Some((pos2, _)) = pointer_by_id(me, p2) else {
+                            return;
+                        };
+                        let pt1 = self.ev_pt(pos1);
+                        let pt2 = self.ev_pt(pos2);
+                        let dx = pt2[0] - pt1[0];
+                        let dy = pt2[1] - pt1[1];
+                        let dist = (dx * dx + dy * dy).sqrt().max(0.001);
+                        let angle = dy.atan2(dx);
+                        let d_angle = norm_angle(angle - last_angle);
+                        let factor = if last_dist > 0.01 {
+                            (dist / last_dist).clamp(0.5, 2.0)
+                        } else {
+                            1.0
+                        };
+                        let mid = [(pt1[0] + pt2[0]) * 0.5, (pt1[1] + pt2[1]) * 0.5];
+                        let new_zoom = (self.view.zoom * factor).clamp(0.05, 64.0);
+                        let new_rot = self.view.rotation + d_angle;
+                        self.zoom_rotate_about(mid, new_zoom, new_rot);
+                        self.touch.mode = TouchMode::Gesture {
+                            p1,
+                            p2,
+                            last_dist: dist,
+                            last_angle: angle,
+                        };
+                    }
+                }
+            }
+            MotionAction::PointerUp => {
+                let mode = self.touch.mode.clone();
+                match mode {
+                    TouchMode::Gesture { p1, p2, .. } => {
+                        if action_pid == p1 || action_pid == p2 {
+                            let mut rem: Vec<(i32, [f32; 2])> = Vec::new();
+                            for i in 0..n {
+                                let p = me.pointer_at_index(i);
+                                if p.pointer_id() != action_pid {
+                                    rem.push((p.pointer_id(), [p.x(), p.y()]));
+                                }
+                            }
+                            if rem.len() >= 2 {
+                                let pt1 = self.ev_pt(rem[0].1);
+                                let pt2 = self.ev_pt(rem[1].1);
+                                let dx = pt2[0] - pt1[0];
+                                let dy = pt2[1] - pt1[1];
+                                self.touch.mode = TouchMode::Gesture {
+                                    p1: rem[0].0,
+                                    p2: rem[1].0,
+                                    last_dist: (dx * dx + dy * dy).sqrt().max(0.001),
+                                    last_angle: dy.atan2(dx),
+                                };
+                            } else if let Some((id, _)) = rem.first() {
+                                self.touch.mode = TouchMode::CanvasNoop { pointer_id: *id };
+                            } else {
+                                self.touch.mode = TouchMode::Idle;
+                            }
+                        }
+                    }
+                    TouchMode::Egui { pointer_id, down } => {
+                        if action_pid == pointer_id && down {
+                            if let Some((pos, _)) = action_pos {
+                                self.push_egui_pos(pos);
+                                self.push_egui_button(pos, false);
+                            }
+                            self.push_egui_gone();
+                            self.touch.egui_pos_px = None;
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::Stroke { pointer_id } => {
+                        if action_pid == pointer_id {
+                            if let Some((pos_px, pressure)) = action_pos {
+                                let c = self.canvas_pt(pos_px);
+                                let pr = if pressure > 0.0 { pressure } else { 1.0 };
+                                self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
+                            }
+                            let diff = self.stroke.finish(&mut self.canvas);
+                            self.push_tiles(diff);
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::RectSelect {
+                        pointer_id,
+                        start,
+                        current,
+                    } => {
+                        if action_pid == pointer_id {
+                            let cur = action_pos.map(|(p, _)| self.canvas_pt(p)).unwrap_or(current);
+                            let sel = Selection::rect(
+                                self.canvas.width,
+                                self.canvas.height,
+                                start[0],
+                                start[1],
+                                cur[0],
+                                cur[1],
+                            );
+                            self.canvas.selection = sel;
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::Lasso {
+                        pointer_id,
+                        mut points,
+                    } => {
+                        if action_pid == pointer_id {
+                            if let Some((pos_px, _)) = action_pos {
+                                let c = self.canvas_pt(pos_px);
+                                if points.len() < 4096 {
+                                    points.push((c[0], c[1]));
+                                }
+                            }
+                            let sel = Selection::lasso(self.canvas.width, self.canvas.height, &points);
+                            self.canvas.selection = sel;
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::Gradient {
+                        pointer_id,
+                        start,
+                        current,
+                    } => {
+                        if action_pid == pointer_id {
+                            let cur = action_pos.map(|(p, _)| self.canvas_pt(p)).unwrap_or(current);
+                            let dist = ((cur[0] - start[0]).powi(2) + (cur[1] - start[1]).powi(2)).sqrt();
+                            if dist > 2.0 {
+                                let diff = tools::gradient_fill(
+                                    &mut self.canvas,
+                                    start[0],
+                                    start[1],
+                                    cur[0],
+                                    cur[1],
+                                    self.primary,
+                                    self.secondary,
+                                    self.gradient_radial,
+                                    self.gradient_opacity,
+                                );
+                                self.push_tiles(diff);
+                            }
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::CanvasNoop { pointer_id } => {
+                        if action_pid == pointer_id {
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::Idle => {}
+                }
+            }
+            MotionAction::Cancel | MotionAction::Outside => {
+                self.cancel_current_mode();
+                if self.canvas.edit_active() {
+                    self.canvas.edit_cancel();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn start_gesture(&mut self, me: &MotionEvent<'_>) {
+        if self.canvas.edit_active() {
+            self.stroke.cancel(&mut self.canvas);
+        }
+        let n = me.pointer_count();
+        if n < 2 {
+            self.touch.mode = TouchMode::Idle;
+            return;
+        }
+        let p1 = me.pointer_at_index(0);
+        let p2 = me.pointer_at_index(1);
+        let pt1 = self.ev_pt([p1.x(), p1.y()]);
+        let pt2 = self.ev_pt([p2.x(), p2.y()]);
+        let dx = pt2[0] - pt1[0];
+        let dy = pt2[1] - pt1[1];
+        self.touch.mode = TouchMode::Gesture {
+            p1: p1.pointer_id(),
+            p2: p2.pointer_id(),
+            last_dist: (dx * dx + dy * dy).sqrt().max(0.001),
+            last_angle: dy.atan2(dx),
+        };
+    }
+
+    fn begin_canvas_pointer(&mut self, pointer_id: i32, pos_px: [f32; 2], pressure: f32) {
+        let c = self.canvas_pt(pos_px);
+        let cw = self.canvas.width as f32;
+        let ch = self.canvas.height as f32;
+        let inside = c[0] >= 0.0 && c[1] >= 0.0 && c[0] < cw && c[1] < ch;
+        let pr = if pressure > 0.0 { pressure } else { 1.0 };
+        let mut mode = TouchMode::CanvasNoop { pointer_id };
+
+        if let Some(kind) = self.tool.brush_kind() {
+            self.stroke = StrokeRuntime::new(self.brush, self.brush_params, self.primary, self.symmetry);
+            let _ = kind;
+            self.stroke.begin(&mut self.canvas, c[0], c[1], pr);
+            mode = TouchMode::Stroke { pointer_id };
+        } else {
+            match self.tool {
+                Tool::Bucket => {
+                    if inside {
+                        let x = c[0].floor() as u32;
+                        let y = c[1].floor() as u32;
+                        let color = self.primary;
+                        let opts = self.fill_opts;
+                        let diff = tools::bucket_fill(&mut self.canvas, x, y, color, &opts);
+                        self.push_tiles(diff);
+                    }
+                }
+                Tool::Gradient => {
+                    if inside {
+                        mode = TouchMode::Gradient {
+                            pointer_id,
+                            start: c,
+                            current: c,
+                        };
+                    }
+                }
+                Tool::Eyedropper => {
+                    if inside {
+                        let x = c[0].floor() as u32;
+                        let y = c[1].floor() as u32;
+                        let sample_all = self.pick_sample_all;
+                        if let Some(color) = tools::pick_color(&mut self.canvas, x, y, sample_all) {
+                            self.set_primary_from_pick(color);
+                            let hex = color.to_hex();
+                            self.notify(format!("Picked {hex}"));
+                        }
+                    }
+                }
+                Tool::SelectRect => {
+                    mode = TouchMode::RectSelect {
+                        pointer_id,
+                        start: c,
+                        current: c,
+                    };
+                }
+                Tool::SelectLasso => {
+                    mode = TouchMode::Lasso {
+                        pointer_id,
+                        points: vec![(c[0], c[1])],
+                    };
+                }
+                Tool::MagicWand => {
+                    if inside {
+                        let x = c[0].floor() as u32;
+                        let y = c[1].floor() as u32;
+                        let tol = self.fill_opts.tolerance;
+                        let contiguous = self.fill_opts.contiguous;
+                        let sample_all = self.fill_opts.sample_all_layers;
+                        let sel = tools::magic_wand(&mut self.canvas, x, y, tol, contiguous, sample_all);
+                        self.canvas.selection = sel;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.touch.mode = mode;
+    }
+
+    pub fn handle_key(&mut self, event: &KeyEvent<'_>) -> bool {
+        if event.action() != KeyAction::Down {
+            return false;
+        }
+        match event.key_code() {
+            Keycode::Back => {
+                if self.dialog != Dialog::None {
+                    self.close_dialog();
+                    true
+                } else if self.view.zoom != 1.0
+                    || self.view.offset != [0.0, 0.0]
+                    || self.view.rotation != 0.0
+                {
+                    self.reset_view();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+}

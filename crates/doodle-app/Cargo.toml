@@ -1,0 +1,18 @@
+[package]
+name = "doodle-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Android UI and renderer for DoodleX"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+doodle-core = { path = "../doodle-core" }
+android-activity = { version = "0.6.2", features = ["native-activity"] }
+android_logger = "0.15.1"
+log = "0.4"
+khronos-egl = { version = "6.0", features = ["dynamic"] }
+glow = "0.18.0"
+egui = { version = "0.31.1", default-features = false, features = ["default_fonts"] }

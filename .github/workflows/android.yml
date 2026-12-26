@@ -1,0 +1,158 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  core-tests:
+    name: Core engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run doodle-core tests
+        run: cargo test -p doodle-core --release
+
+  apk:
+    name: Build Android APK
+    needs: core-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            SDK_ROOT="$(dirname "$(dirname "$(dirname "$(dirname "$(command -v sdkmanager)")")")")"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-ndk-27
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build native libraries
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          set -euo pipefail
+          cargo ndk --platform 26 \
+            -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o dist/lib \
+            build --release -p doodle-app
+          find dist/lib -name '*.so' -ls
+          test -f dist/lib/arm64-v8a/libdoodle_app.so
+          test -f dist/lib/armeabi-v7a/libdoodle_app.so
+          test -f dist/lib/x86_64/libdoodle_app.so
+
+      - name: Package APK
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          PLATFORM="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          mkdir -p build/apk/lib
+          "$BT/aapt2" compile --dir android/res -o build/res-compiled.zip
+          "$BT/aapt2" link \
+            -o build/unsigned.apk \
+            -I "$PLATFORM" \
+            --manifest android/AndroidManifest.xml \
+            build/res-compiled.zip
+          cp -R dist/lib/. build/apk/lib/
+          (cd build/apk && zip -0 -q -r ../unsigned.apk lib)
+          "$BT/zipalign" -f -P 16 4 build/unsigned.apk build/aligned.apk
+          "$BT/zipalign" -c -P 16 4 build/aligned.apk
+
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          KS=build/signing.p12
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+            ALIAS="${KEY_ALIAS:-doodlex}"
+          else
+            PASS="doodlex-ci-$GITHUB_RUN_ID"
+            ALIAS="doodlex"
+            keytool -genkeypair \
+              -keystore "$KS" -storetype PKCS12 -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=DoodleX, OU=CI, O=DoodleX, C=US"
+            export KEYSTORE_PASSWORD="$PASS"
+            echo "::warning::Using an ephemeral CI signing key; configure ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD for update-compatible builds"
+          fi
+          "$BT/apksigner" sign \
+            --ks "$KS" --ks-type PKCS12 --ks-key-alias "$ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out build/DoodleX.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs build/DoodleX.apk
+          ls -lh build/DoodleX.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DoodleX-apk
+          path: build/DoodleX.apk
+          if-no-files-found: error
+
+  release:
+    name: Update rolling release
+    needs: apk
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DoodleX-apk
+          path: release
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: DoodleX latest development build
+          body: |
+            Automated development APK built from `main`.
+
+            Commit: `${{ github.sha }}`
+            Workflow run: `${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`
+
+            Install with: `adb install -r DoodleX.apk` (Android 8.0+).
+          prerelease: true
+          make_latest: "false"
+          files: release/DoodleX.apk

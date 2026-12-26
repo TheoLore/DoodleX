@@ -1,0 +1,16 @@
+/target/
+/dist/
+/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.p12
+*.pfx
+*.jks
+*.keystore
+local.properties
+.gradle/
+.idea/
+.DS_Store

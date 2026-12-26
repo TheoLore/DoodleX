@@ -1,0 +1,579 @@
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder};
+use serde::{Deserialize, Serialize};
+
+use crate::blend::BlendMode;
+use crate::canvas::Canvas;
+use crate::color::Color;
+use crate::layer::Layer;
+
+pub const PROJECT_VERSION: u32 = 1;
+const META_FILE: &str = "project.json";
+const THUMB_FILE: &str = "thumb.png";
+const COMPOSITE_FILE: &str = "composite.png";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LayerMeta {
+    pub id: u64,
+    pub name: String,
+    pub opacity: f32,
+    pub blend: BlendMode,
+    pub visible: bool,
+    pub alpha_locked: bool,
+    pub clipping: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectMeta {
+    pub version: u32,
+    pub width: u32,
+    pub height: u32,
+    pub active: usize,
+    pub next_layer_id: u64,
+    pub layers: Vec<LayerMeta>,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub meta: ProjectMeta,
+    pub thumbnail: Option<Thumbnail>,
+}
+
+fn layer_file(id: u64) -> String {
+    format!("layer_{}.png", id)
+}
+
+fn err_str<E: std::fmt::Display>(ctx: &str, e: E) -> String {
+    format!("{}: {}", ctx, e)
+}
+
+/// Encode straight-alpha RGBA pixels as PNG.
+pub fn encode_png(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if pixels.len() != width as usize * height as usize * 4 {
+        return Err(format!(
+            "pixel buffer has {} bytes, expected {}",
+            pixels.len(),
+            width as usize * height as usize * 4
+        ));
+    }
+    let mut out = Vec::new();
+    let encoder = PngEncoder::new(&mut out);
+    encoder
+        .write_image(pixels, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| err_str("encode png", e))?;
+    Ok(out)
+}
+
+/// Decode PNG or JPEG bytes into straight-alpha RGBA.
+pub fn decode_image(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let img = image::load_from_memory(bytes).map_err(|e| err_str("decode image", e))?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Ok((w, h, rgba.into_raw()))
+}
+
+pub fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .map_err(|e| err_str("decode png", e))?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Ok((w, h, rgba.into_raw()))
+}
+
+/// Encode RGBA pixels as JPEG after flattening onto `background`.
+pub fn encode_jpeg(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+    background: Color,
+) -> Result<Vec<u8>, String> {
+    if pixels.len() != width as usize * height as usize * 4 {
+        return Err(format!(
+            "pixel buffer has {} bytes, expected {}",
+            pixels.len(),
+            width as usize * height as usize * 4
+        ));
+    }
+    let mut rgb = vec![0u8; width as usize * height as usize * 3];
+    let bg = [background.r as f32, background.g as f32, background.b as f32];
+    for (i, px) in pixels.chunks_exact(4).enumerate() {
+        let a = px[3] as f32 / 255.0;
+        for c in 0..3 {
+            rgb[i * 3 + c] = (px[c] as f32 * a + bg[c] * (1.0 - a))
+                .clamp(0.0, 255.0)
+                .round() as u8;
+        }
+    }
+    let mut out = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+    encoder
+        .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+        .map_err(|e| err_str("encode jpeg", e))?;
+    Ok(out)
+}
+
+/// Bilinear resize on premultiplied alpha, returns straight-alpha RGBA.
+pub fn resize_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    let sw = sw.max(1);
+    let sh = sh.max(1);
+    let dw = dw.max(1);
+    let dh = dh.max(1);
+    if src.len() != sw as usize * sh as usize * 4 {
+        return vec![0u8; dw as usize * dh as usize * 4];
+    }
+    if sw == dw && sh == dh {
+        return src.to_vec();
+    }
+    let mut out = vec![0u8; dw as usize * dh as usize * 4];
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    let sample = |x: i32, y: i32| -> [f32; 4] {
+        let x = x.clamp(0, sw as i32 - 1) as usize;
+        let y = y.clamp(0, sh as i32 - 1) as usize;
+        let i = (y * sw as usize + x) * 4;
+        let a = src[i + 3] as f32 / 255.0;
+        [
+            src[i] as f32 * a,
+            src[i + 1] as f32 * a,
+            src[i + 2] as f32 * a,
+            a,
+        ]
+    };
+    for dy in 0..dh {
+        let fy = ((dy as f32 + 0.5) * sy - 0.5).clamp(0.0, sh as f32 - 1.0);
+        let y0 = fy.floor() as i32;
+        let ty = fy - y0 as f32;
+        for dx in 0..dw {
+            let fx = ((dx as f32 + 0.5) * sx - 0.5).clamp(0.0, sw as f32 - 1.0);
+            let x0 = fx.floor() as i32;
+            let tx = fx - x0 as f32;
+            let c00 = sample(x0, y0);
+            let c10 = sample(x0 + 1, y0);
+            let c01 = sample(x0, y0 + 1);
+            let c11 = sample(x0 + 1, y0 + 1);
+            let mut c = [0.0f32; 4];
+            for k in 0..4 {
+                let top = c00[k] + (c10[k] - c00[k]) * tx;
+                let bot = c01[k] + (c11[k] - c01[k]) * tx;
+                c[k] = top + (bot - top) * ty;
+            }
+            let o = (dy as usize * dw as usize + dx as usize) * 4;
+            if c[3] > 1e-5 {
+                out[o] = (c[0] / c[3]).clamp(0.0, 255.0).round() as u8;
+                out[o + 1] = (c[1] / c[3]).clamp(0.0, 255.0).round() as u8;
+                out[o + 2] = (c[2] / c[3]).clamp(0.0, 255.0).round() as u8;
+                out[o + 3] = (c[3].clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Scale an imported image to fit inside the canvas (preserving aspect ratio) and
+/// center it on a transparent canvas-sized buffer.
+pub fn fit_center_rgba(src: &[u8], sw: u32, sh: u32, cw: u32, ch: u32) -> Vec<u8> {
+    let mut out = vec![0u8; cw as usize * ch as usize * 4];
+    if sw == 0 || sh == 0 || src.len() != sw as usize * sh as usize * 4 {
+        return out;
+    }
+    let scale = (cw as f32 / sw as f32).min(ch as f32 / sh as f32);
+    let tw = ((sw as f32 * scale).round() as u32).clamp(1, cw);
+    let th = ((sh as f32 * scale).round() as u32).clamp(1, ch);
+    let scaled = resize_rgba(src, sw, sh, tw, th);
+    let ox = (cw - tw) / 2;
+    let oy = (ch - th) / 2;
+    for y in 0..th {
+        let src_start = (y * tw * 4) as usize;
+        let dst_start = (((oy + y) * cw + ox) * 4) as usize;
+        out[dst_start..dst_start + tw as usize * 4]
+            .copy_from_slice(&scaled[src_start..src_start + tw as usize * 4]);
+    }
+    out
+}
+
+pub fn make_thumbnail(pixels: &[u8], width: u32, height: u32, max_dim: u32) -> Thumbnail {
+    let max_dim = max_dim.max(16);
+    let longest = width.max(height).max(1);
+    let scale = (max_dim as f32 / longest as f32).min(1.0);
+    let tw = ((width as f32 * scale).round() as u32).max(1);
+    let th = ((height as f32 * scale).round() as u32).max(1);
+    Thumbnail {
+        width: tw,
+        height: th,
+        pixels: resize_rgba(pixels, width, height, tw, th),
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+pub fn project_dir(root: &Path, id: &str) -> Option<PathBuf> {
+    if valid_id(id) {
+        Some(root.join(id))
+    } else {
+        None
+    }
+}
+
+pub fn new_project_id(now_ms: u64) -> String {
+    format!("p_{}", now_ms)
+}
+
+pub fn project_exists(root: &Path, id: &str) -> bool {
+    project_dir(root, id)
+        .map(|d| d.join(META_FILE).is_file())
+        .unwrap_or(false)
+}
+
+/// Save a project (layer PNGs, flattened composite, thumbnail and metadata).
+pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64) -> Result<(), String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| err_str("create project dir", e))?;
+    canvas.refresh_dirty();
+    let mut metas = Vec::with_capacity(canvas.layers.len());
+    for layer in &canvas.layers {
+        let bytes = encode_png(&layer.pixels, canvas.width, canvas.height)?;
+        fs::write(dir.join(layer_file(layer.id)), bytes)
+            .map_err(|e| err_str("write layer png", e))?;
+        metas.push(LayerMeta {
+            id: layer.id,
+            name: layer.name.clone(),
+            opacity: layer.opacity,
+            blend: layer.blend,
+            visible: layer.visible,
+            alpha_locked: layer.alpha_locked,
+            clipping: layer.clipping,
+        });
+    }
+    let composite_bytes = encode_png(&canvas.composite, canvas.width, canvas.height)?;
+    fs::write(dir.join(COMPOSITE_FILE), composite_bytes)
+        .map_err(|e| err_str("write composite png", e))?;
+    let thumb = make_thumbnail(&canvas.composite, canvas.width, canvas.height, 256);
+    let thumb_bytes = encode_png(&thumb.pixels, thumb.width, thumb.height)?;
+    fs::write(dir.join(THUMB_FILE), thumb_bytes).map_err(|e| err_str("write thumb", e))?;
+    let meta = ProjectMeta {
+        version: PROJECT_VERSION,
+        width: canvas.width,
+        height: canvas.height,
+        active: canvas.active,
+        next_layer_id: canvas.next_layer_id,
+        layers: metas,
+        updated_at,
+    };
+    let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
+    let tmp = dir.join("project.json.tmp");
+    fs::write(&tmp, json).map_err(|e| err_str("write meta", e))?;
+    fs::rename(&tmp, dir.join(META_FILE)).map_err(|e| err_str("rename meta", e))?;
+    Ok(())
+}
+
+pub fn load_meta(dir: &Path) -> Result<ProjectMeta, String> {
+    let text = fs::read_to_string(dir.join(META_FILE)).map_err(|e| err_str("read meta", e))?;
+    serde_json::from_str(&text).map_err(|e| err_str("parse meta", e))
+}
+
+/// Load a saved project into a fresh canvas.
+pub fn load_project(root: &Path, id: &str) -> Result<Canvas, String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    let meta = load_meta(&dir)?;
+    if meta.width == 0 || meta.height == 0 {
+        return Err("invalid project dimensions".into());
+    }
+    let mut layers = Vec::with_capacity(meta.layers.len());
+    for lm in &meta.layers {
+        let bytes = fs::read(dir.join(layer_file(lm.id))).map_err(|e| err_str("read layer", e))?;
+        let (w, h, pixels) = decode_png(&bytes)?;
+        if w != meta.width || h != meta.height {
+            return Err(format!(
+                "layer {} is {}x{}, expected {}x{}",
+                lm.id, w, h, meta.width, meta.height
+            ));
+        }
+        let mut layer = Layer::from_pixels(lm.id, lm.name.clone(), w, h, pixels)?;
+        layer.opacity = lm.opacity.clamp(0.0, 1.0);
+        layer.blend = lm.blend;
+        layer.visible = lm.visible;
+        layer.alpha_locked = lm.alpha_locked;
+        layer.clipping = lm.clipping;
+        layers.push(layer);
+    }
+    if layers.is_empty() {
+        return Err("project has no layers".into());
+    }
+    let max_id = layers.iter().map(|l| l.id).max().unwrap_or(0);
+    let next_id = meta.next_layer_id.max(max_id + 1);
+    Ok(Canvas::with_layers(
+        meta.width,
+        meta.height,
+        layers,
+        meta.active,
+        next_id,
+    ))
+}
+
+fn load_thumbnail(dir: &Path) -> Option<Thumbnail> {
+    let bytes = fs::read(dir.join(THUMB_FILE)).ok()?;
+    let (w, h, pixels) = decode_png(&bytes).ok()?;
+    Some(Thumbnail {
+        width: w,
+        height: h,
+        pixels,
+    })
+}
+
+/// List all valid projects, newest first.
+pub fn list_projects(root: &Path) -> Vec<ProjectInfo> {
+    let mut out = Vec::new();
+    let rd = match fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(_) => return out,
+    };
+    for entry in rd.flatten() {
+        let name = match entry.file_name().into_string() {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+        if !valid_id(&name) {
+            continue;
+        }
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let meta = match load_meta(&dir) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let thumbnail = load_thumbnail(&dir);
+        out.push(ProjectInfo {
+            id: name,
+            meta,
+            thumbnail,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.meta
+            .updated_at
+            .cmp(&a.meta.updated_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+pub fn delete_project(root: &Path, id: &str) -> Result<(), String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    fs::remove_dir_all(&dir).map_err(|e| err_str("delete project", e))
+}
+
+fn ensure_parent(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| err_str("create export dir", e))?;
+    }
+    Ok(())
+}
+
+/// Flatten the canvas to a fresh straight-alpha buffer.
+pub fn flatten(canvas: &mut Canvas) -> Vec<u8> {
+    canvas.refresh_dirty();
+    canvas.composite.clone()
+}
+
+/// Export the flattened canvas as PNG.
+pub fn export_png(canvas: &mut Canvas, path: &Path) -> Result<(), String> {
+    ensure_parent(path)?;
+    let pixels = flatten(canvas);
+    let bytes = encode_png(&pixels, canvas.width, canvas.height)?;
+    fs::write(path, bytes).map_err(|e| err_str("write png", e))
+}
+
+/// Export the flattened canvas as JPEG (alpha flattened onto `background`).
+pub fn export_jpeg(
+    canvas: &mut Canvas,
+    path: &Path,
+    quality: u8,
+    background: Color,
+) -> Result<(), String> {
+    ensure_parent(path)?;
+    let pixels = flatten(canvas);
+    let bytes = encode_jpeg(&pixels, canvas.width, canvas.height, quality, background)?;
+    fs::write(path, bytes).map_err(|e| err_str("write jpeg", e))
+}
+
+/// Import PNG/JPEG pixels from a file.
+pub fn import_image_file(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let bytes = fs::read(path).map_err(|e| err_str("read image", e))?;
+    decode_image(&bytes)
+}
+
+/// Overlay straight RGBA pixels over an opaque color (useful for tests/thumbnails).
+pub fn flatten_on(pixels: &[u8], background: Color) -> Vec<u8> {
+    let mut out = vec![0u8; pixels.len()];
+    for (src, dst) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        let a = src[3] as u32;
+        let inv = 255 - a;
+        dst[0] = ((src[0] as u32 * a + background.r as u32 * inv) / 255) as u8;
+        dst[1] = ((src[1] as u32 * a + background.g as u32 * inv) / 255) as u8;
+        dst[2] = ((src[2] as u32 * a + background.b as u32 * inv) / 255) as u8;
+        dst[3] = 255;
+    }
+    out
+}
+
+pub fn encode_png_with_cursor(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut cursor = Cursor::new(&mut out);
+    PngEncoder::new(&mut cursor)
+        .write_image(pixels, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| err_str("encode png", e))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(format!(
+                "doodlex_core_test_{}_{}",
+                std::process::id(),
+                n
+            ));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            TempDir(p)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn png_roundtrip() {
+        let px = vec![255u8, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 10, 20, 30, 255];
+        let bytes = encode_png(&px, 2, 2).unwrap();
+        let (w, h, out) = decode_png(&bytes).unwrap();
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(out, px);
+    }
+
+    #[test]
+    fn project_save_load_list_delete() {
+        let tmp = TempDir::new();
+        let root = tmp.0.join("projects");
+        let mut c = Canvas::new(32, 24);
+        c.active_layer_mut().fill(Color::rgb(255, 0, 0));
+        c.layers[0].opacity = 0.5;
+        let idx = c.add_layer_above();
+        c.layers[idx].fill(Color::rgb(0, 0, 255));
+        c.layers[idx].blend = BlendMode::Multiply;
+        c.layers[idx].name = "Blue".into();
+        save_project(&root, "p_1", &mut c, 1000).unwrap();
+
+        assert!(project_exists(&root, "p_1"));
+        let list = list_projects(&root);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "p_1");
+        assert_eq!(list[0].meta.width, 32);
+        assert_eq!(list[0].meta.layers.len(), 2);
+        let thumb = list[0].thumbnail.as_ref().unwrap();
+        assert!(thumb.width <= 256 && thumb.height <= 256);
+
+        let mut loaded = load_project(&root, "p_1").unwrap();
+        assert_eq!(loaded.layers.len(), 2);
+        assert_eq!(loaded.layers[0].pixel(1, 1), Color::rgb(255, 0, 0));
+        assert!((loaded.layers[0].opacity - 0.5).abs() < 1e-6);
+        assert_eq!(loaded.layers[1].pixel(1, 1), Color::rgb(0, 0, 255));
+        assert_eq!(loaded.layers[1].blend, BlendMode::Multiply);
+        assert_eq!(loaded.layers[1].name, "Blue");
+        assert_eq!(loaded.active, 1);
+        // Composite of red under blue multiply = black-ish.
+        let comp = loaded.composite_color(2, 2);
+        assert_eq!(comp.a, 255);
+        assert!(comp.r < 5 && comp.b < 130);
+
+        delete_project(&root, "p_1").unwrap();
+        assert!(!project_exists(&root, "p_1"));
+        assert!(list_projects(&root).is_empty());
+        assert!(delete_project(&root, "../evil").is_err());
+    }
+
+    #[test]
+    fn exports_write_valid_files() {
+        let tmp = TempDir::new();
+        let mut c = Canvas::new(16, 16);
+        c.active_layer_mut().fill(Color::rgb(20, 120, 220));
+        let png_path = tmp.0.join("out/a.png");
+        export_png(&mut c, &png_path).unwrap();
+        let bytes = fs::read(&png_path).unwrap();
+        let (w, h, px) = decode_image(&bytes).unwrap();
+        assert_eq!((w, h), (16, 16));
+        assert_eq!(&px[0..4], &[20, 120, 220, 255]);
+
+        let jpg_path = tmp.0.join("out/a.jpg");
+        export_jpeg(&mut c, &jpg_path, 90, Color::WHITE).unwrap();
+        let bytes = fs::read(&jpg_path).unwrap();
+        assert_eq!(&bytes[0..2], &[0xFF, 0xD8]);
+        let (w, h, _) = decode_image(&bytes).unwrap();
+        assert_eq!((w, h), (16, 16));
+    }
+
+    #[test]
+    fn fit_center_scales_and_centers() {
+        let src = vec![
+            255u8, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255,
+        ];
+        let out = fit_center_rgba(&src, 2, 2, 10, 6);
+        assert_eq!(out.len(), 10 * 6 * 4);
+        // Scale = min(10/2, 6/2) = 3 -> 6x6 centered with x offset 2.
+        assert_eq!(out[(0 * 10 + 0) * 4 + 3], 0);
+        assert_eq!(out[(0 * 10 + 2) * 4], 255);
+        assert_eq!(out[(5 * 10 + 7) * 4 + 1], 255);
+    }
+
+    #[test]
+    fn thumbnail_keeps_aspect() {
+        let px = vec![128u8; 100 * 50 * 4];
+        let t = make_thumbnail(&px, 100, 50, 64);
+        assert_eq!((t.width, t.height), (64, 32));
+        assert_eq!(t.pixels.len(), 64 * 32 * 4);
+    }
+
+    #[test]
+    fn flatten_on_blends_alpha() {
+        let px = [255, 0, 0, 128, 0, 0, 255, 0];
+        let out = flatten_on(&px, Color::WHITE);
+        assert_eq!(out[3], 255);
+        assert!(out[0] == 255 && out[1] > 120 && out[1] < 135);
+        assert_eq!(&out[4..8], &[255, 255, 255, 255]);
+    }
+}
