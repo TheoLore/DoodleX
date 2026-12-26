@@ -383,6 +383,9 @@ pub struct App {
     pub brush: BrushKind,
     pub brush_params: BrushParams,
     pub brush_cache: HashMap<BrushKind, BrushParams>,
+    pub recent_brushes: Vec<BrushKind>,
+    pub brush_search: String,
+    pub brush_searching: bool,
     pub primary: Color,
     pub secondary: Color,
     pub recent_colors: Vec<Color>,
@@ -498,6 +501,9 @@ impl App {
             brush,
             brush_params,
             brush_cache: HashMap::new(),
+            recent_brushes: vec![BrushKind::Pen],
+            brush_search: String::new(),
+            brush_searching: false,
             primary,
             secondary,
             recent_colors: default_recent(),
@@ -1248,6 +1254,9 @@ impl App {
             self.last_paint_tool = tool;
         }
         self.tool = tool;
+        self.recent_brushes.retain(|b| *b != kind);
+        self.recent_brushes.insert(0, kind);
+        self.recent_brushes.truncate(8);
         self.rebuild_stroke_runtime();
         self.touch.reset();
     }

@@ -2383,35 +2383,111 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
     };
     let cat_id = ui.id().with("brush_cat");
     let mut cat = ui.data_mut(|d| d.get_temp::<usize>(cat_id)).unwrap_or(default_cat);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        for (i, (name, _)) in cats.iter().enumerate() {
-            if chip(ui, name, cat == i, true).clicked() {
-                cat = i;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if chip(ui, "Search", app.brush_searching, true).clicked() {
+            app.brush_searching = !app.brush_searching;
+            if !app.brush_searching {
+                app.brush_search.clear();
             }
         }
+        if !app.brush_search.is_empty() && chip(ui, "Clear", false, true).clicked() {
+            app.brush_search.clear();
+        }
     });
-    ui.data_mut(|d| d.insert_temp(cat_id, cat));
+    if app.brush_searching {
+        ui.label(egui::RichText::new(format!("Filter: {}", app.brush_search)).size(12.0).color(ON_SURF));
+        for row in ["abcdefghi", "jklmnopqr", "stuvwxyz0", "123456789"] {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                for ch in row.chars() {
+                    let label = ch.to_string();
+                    if m3_small_button(ui, &label, BtnKind::Tonal, app.brush_search.len() < 24).clicked() {
+                        app.brush_search.push(ch);
+                    }
+                }
+                if m3_small_button(ui, "Del", BtnKind::Outlined, !app.brush_search.is_empty()).clicked() {
+                    app.brush_search.pop();
+                }
+            });
+        }
+        ui.add_space(4.0);
+    }
+    let query = app.brush_search.trim().to_lowercase();
+    let filtered: Vec<BrushKind> = if query.is_empty() {
+        Vec::new()
+    } else {
+        BrushKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| {
+                k.label().to_lowercase().contains(&query)
+                    || k.tagline().to_lowercase().contains(&query)
+                    || k.category().to_lowercase().contains(&query)
+            })
+            .collect()
+    };
+    if !app.recent_brushes.is_empty() {
+        section_label(ui, "Recently used");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+            let recent = app.recent_brushes.clone();
+            for kind in recent {
+                if chip(ui, kind.label(), app.brush == kind, true).clicked() {
+                    app.select_brush_kind(kind);
+                }
+            }
+        });
+    }
+    ui.add_space(6.0);
+    if query.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (i, (name, _)) in cats.iter().enumerate() {
+                if chip(ui, name, cat == i, true).clicked() {
+                    cat = i;
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(cat_id, cat));
+    }
     ui.add_space(8.0);
-    let list = cats[cat.min(cats.len() - 1)].1;
+    let list: Vec<BrushKind> = if query.is_empty() {
+        cats[cat.min(cats.len() - 1)].1.to_vec()
+    } else {
+        filtered
+    };
     let avail = ui.available_width().max(120.0);
     let bw = ((avail - 6.0) * 0.5).max(90.0);
     let mut picked: Option<BrushKind> = None;
     egui::Grid::new("brush_grid").num_columns(2).spacing(egui::vec2(6.0, 6.0)).show(ui, |ui| {
         for kind in list {
-            let selected = app.brush == *kind;
+            let selected = app.brush == kind;
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(bw, 52.0), egui::Sense::click());
             let p = ui.painter();
             let bg = if selected { PRIMARY_CONT } else if resp.hovered() { SURF_HIGH } else { SURF_CONT };
             let border = if selected { PRIMARY } else { OUTLINE_VAR };
             p.rect_filled(rect, egui::CornerRadius::same(12), bg);
             p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-            let icon = if kind.is_eraser() { Icon::Eraser } else if *kind == BrushKind::Smudge { Icon::Smudge } else if *kind == BrushKind::Blur { Icon::Blur } else { Icon::Brush };
+            let icon = if kind.is_eraser() { Icon::Eraser } else if kind == BrushKind::Smudge { Icon::Smudge } else if kind == BrushKind::Blur { Icon::Blur } else { Icon::Brush };
             draw_icon(p, icon, egui::pos2(rect.left() + 20.0, rect.center().y), 18.0, if selected { ON_PRIMARY_CONT } else { ON_SURF_VAR });
             p.text(egui::pos2(rect.left() + 40.0, rect.center().y - 7.0), egui::Align2::LEFT_CENTER, kind.label(), egui::FontId::proportional(12.5), if selected { ON_PRIMARY_CONT } else { ON_SURF });
             p.text(egui::pos2(rect.left() + 40.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, truncate(kind.tagline(), 18), egui::FontId::proportional(9.0), if selected { ON_PRIMARY_CONT } else { ON_SURF_VAR });
+            let preview_x0 = rect.right() - 34.0;
+            let stroke_col = if selected { ON_PRIMARY_CONT } else { PRIMARY };
+            let sw = match kind {
+                BrushKind::Pen | BrushKind::Ink | BrushKind::Calligraphy | BrushKind::Pixel => 2.0,
+                BrushKind::Marker | BrushKind::Brush | BrushKind::Airbrush | BrushKind::Watercolor | BrushKind::Neon => 5.0,
+                BrushKind::Chalk | BrushKind::Charcoal | BrushKind::Pastel => 4.0,
+                _ => 3.0,
+            };
+            let a = egui::pos2(preview_x0, rect.center().y + 4.0);
+            let m = egui::pos2(preview_x0 + 14.0, rect.center().y - 4.0);
+            let b = egui::pos2(preview_x0 + 28.0, rect.center().y + 3.0);
+            p.line_segment([a, m], egui::Stroke::new(sw, stroke_col));
+            p.line_segment([m, b], egui::Stroke::new(sw, stroke_col));
             if resp.clicked() {
-                picked = Some(*kind);
+                picked = Some(kind);
             }
         }
     });
