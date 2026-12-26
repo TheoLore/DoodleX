@@ -121,12 +121,9 @@ pub fn draw_shape(
     let alpha_locked = canvas.layers[li].alpha_locked;
     let sel_mask = canvas.selection.as_ref().map(|s| &s.mask);
     let sel_w = canvas.selection.as_ref().map(|s| s.width as usize).unwrap_or(0);
-    let Canvas {
-        layers, selection, ..
-    } = canvas;
+    let Canvas { layers, .. } = canvas;
     let layer = &mut layers[li];
     let pixels = Arc::make_mut(&mut layer.pixels);
-    let _ = selection;
 
     for py in by0..by1 {
         let fy = py as f32 + 0.5;
