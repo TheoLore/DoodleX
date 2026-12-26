@@ -183,10 +183,12 @@ impl App {
                 if self.dialog != Dialog::None {
                     return;
                 }
-                if !matches!(
-                    self.touch.mode,
-                    TouchMode::Egui { .. } | TouchMode::Idle | TouchMode::Gesture { .. }
-                ) {
+                if self.settings_multi_touch
+                    && !matches!(
+                        self.touch.mode,
+                        TouchMode::Egui { .. } | TouchMode::Idle | TouchMode::Gesture { .. }
+                    )
+                {
                     if matches!(self.touch.mode, TouchMode::Stroke { .. }) {
                         self.stroke.cancel(&mut self.canvas);
                     }
@@ -215,12 +217,12 @@ impl App {
                             for h in p.history() {
                                 if h.pointer_index() == idx {
                                     let c = self.canvas_pt([h.x(), h.y()]);
-                                    let pr = if h.pressure() > 0.0 { h.pressure() } else { 1.0 };
+                                    let pr = if self.settings_pressure && h.pressure() > 0.0 { h.pressure() } else { 1.0 };
                                     self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
                                 }
                             }
                             let c = self.canvas_pt([p.x(), p.y()]);
-                            let pr = if p.pressure() > 0.0 { p.pressure() } else { 1.0 };
+                            let pr = if self.settings_pressure && p.pressure() > 0.0 { p.pressure() } else { 1.0 };
                             self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
                         }
                     }
@@ -306,7 +308,11 @@ impl App {
                         };
                         let mid = [(pt1[0] + pt2[0]) * 0.5, (pt1[1] + pt2[1]) * 0.5];
                         let new_zoom = (self.view.zoom * factor).clamp(0.05, 64.0);
-                        let new_rot = self.view.rotation + d_angle;
+                        let new_rot = if self.settings_rotation {
+                            self.view.rotation + d_angle
+                        } else {
+                            self.view.rotation
+                        };
                         self.zoom_rotate_about(mid, new_zoom, new_rot);
                         self.touch.mode = TouchMode::Gesture {
                             p1,
@@ -362,7 +368,7 @@ impl App {
                         if action_pid == pointer_id {
                             if let Some((pos_px, pressure)) = action_pos {
                                 let c = self.canvas_pt(pos_px);
-                                let pr = if pressure > 0.0 { pressure } else { 1.0 };
+                                let pr = if self.settings_pressure && pressure > 0.0 { pressure } else { 1.0 };
                                 self.stroke.extend(&mut self.canvas, c[0], c[1], pr);
                             }
                             let diff = self.stroke.finish(&mut self.canvas);
@@ -490,7 +496,7 @@ impl App {
         let cw = self.canvas.width as f32;
         let ch = self.canvas.height as f32;
         let inside = c[0] >= 0.0 && c[1] >= 0.0 && c[0] < cw && c[1] < ch;
-        let pr = if pressure > 0.0 { pressure } else { 1.0 };
+        let pr = if self.settings_pressure && pressure > 0.0 { pressure } else { 1.0 };
         let mut mode = TouchMode::CanvasNoop { pointer_id };
 
         if let Some(kind) = self.tool.brush_kind() {

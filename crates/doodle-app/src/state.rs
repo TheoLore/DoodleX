@@ -289,6 +289,7 @@ pub enum Dialog {
     CanvasSetup,
     Import,
     Selection,
+    Settings,
     Help,
 }
 
@@ -441,11 +442,27 @@ pub struct App {
     pub hex_editing: bool,
     pub palette_sel: Option<usize>,
 
+    pub settings_multi_touch: bool,
+    pub settings_rotation: bool,
+    pub settings_pressure: bool,
+    pub settings_grid: bool,
+    pub settings_grid_step: u32,
+    pub settings_autosave: bool,
+    pub settings_compact: bool,
+
     pub egui_events: Vec<egui::Event>,
     pub touch: TouchState,
 }
 
 impl App {
+    pub fn bottom_h(&self) -> f32 {
+        if self.settings_compact {
+            132.0
+        } else {
+            BOTTOM_H
+        }
+    }
+
     pub fn new_from_paths(
         projects_dir: PathBuf,
         export_dir: PathBuf,
@@ -554,6 +571,13 @@ impl App {
             hex_buf: String::new(),
             hex_editing: false,
             palette_sel: None,
+            settings_multi_touch: true,
+            settings_rotation: true,
+            settings_pressure: true,
+            settings_grid: false,
+            settings_grid_step: 64,
+            settings_autosave: true,
+            settings_compact: false,
             egui_events: Vec::new(),
             touch: TouchState::default(),
         }
@@ -1532,7 +1556,7 @@ impl App {
         let vp_x0 = 0.0f32;
         let vp_y0 = TOP_H;
         let vp_x1 = self.screen_pt[0].max(1.0);
-        let vp_y1 = (self.screen_pt[1] - BOTTOM_H).max(vp_y0 + 1.0);
+        let vp_y1 = (self.screen_pt[1] - self.bottom_h()).max(vp_y0 + 1.0);
         let vw = (vp_x1 - vp_x0).max(1.0);
         let vh = (vp_y1 - vp_y0).max(1.0);
         let avail_w = (vw - 16.0).max(8.0);
@@ -1578,7 +1602,7 @@ impl App {
     pub fn zoom_by(&mut self, factor: f32) {
         let center = [
             self.screen_pt[0] * 0.5,
-            TOP_H + (self.screen_pt[1] - TOP_H - BOTTOM_H).max(1.0) * 0.5,
+            TOP_H + (self.screen_pt[1] - TOP_H - self.bottom_h()).max(1.0) * 0.5,
         ];
         let z = self.view.zoom * factor;
         let r = self.view.rotation;

@@ -45,7 +45,9 @@ fn suspend_and_save(state: &mut App) {
     }
     state.stroke.cancel(&mut state.canvas);
     state.touch.reset();
-    state.save_now(false);
+    if state.settings_autosave {
+        state.save_now(false);
+    }
 }
 
 fn process_input(app: &AndroidApp, state: &mut App, now: f64) {

@@ -7,7 +7,7 @@ use doodle_core::selection::SelectionMode;
 
 use crate::input::TouchMode;
 use crate::state::{
-    App, CanvasBg, CanvasTransform, Dialog, DialogAction, Tool, ToolGroup, BOTTOM_H,
+    App, CanvasBg, CanvasTransform, Dialog, DialogAction, Tool, ToolGroup,
     GALLERY_PAGE_SIZE, TOP_H,
 };
 
@@ -1031,7 +1031,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
 fn bottom_panel(ctx: &egui::Context, app: &mut App) {
     let frame = egui::Frame::NONE.fill(SURF_LOW).inner_margin(egui::Margin::same(0));
     egui::TopBottomPanel::bottom("studio_bottom")
-        .exact_height(BOTTOM_H)
+        .exact_height(app.bottom_h())
         .resizable(false)
         .frame(frame)
         .show(ctx, |ui| {
@@ -1399,6 +1399,23 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
             let p = ui.painter_at(clip);
             let t = app.transform();
 
+            if app.settings_grid {
+                let step = app.settings_grid_step.clamp(8, 512) as f32;
+                let w = app.canvas.width as f32;
+                let h = app.canvas.height as f32;
+                let grid_col = egui::Color32::from_rgba_unmultiplied(76, 215, 246, 55);
+                let mut x = step;
+                while x < w {
+                    draw_canvas_segment(&p, &t, (x, 0.0), (x, h), grid_col, 0.8);
+                    x += step;
+                }
+                let mut y = step;
+                while y < h {
+                    draw_canvas_segment(&p, &t, (0.0, y), (w, y), grid_col, 0.8);
+                    y += step;
+                }
+            }
+
             if let Some(sel) = app.canvas.selection.as_ref() {
                 if sel.outline.len() >= 2 {
                     draw_canvas_path(&p, &t, &sel.outline, true, egui::Color32::from_black_alpha(130), 4.0);
@@ -1548,6 +1565,7 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::CanvasSetup => ("Canvas and View", "Resize, rotate and fit"),
         Dialog::Import => ("Import", "Add an image as a new layer"),
         Dialog::Selection => ("Selection and Clipboard", "Fill, move, copy and paste"),
+        Dialog::Settings => ("Settings", "Gestures, input, canvas and storage"),
         Dialog::Help => ("Help", "Gestures and quick tips"),
         Dialog::None => ("", ""),
     }
@@ -1651,6 +1669,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::CanvasSetup => canvas_setup_dialog(ui, app),
         Dialog::Import => import_dialog(ui, app),
         Dialog::Selection => selection_dialog(ui, app),
+        Dialog::Settings => settings_dialog(ui, app),
         Dialog::Help => help_dialog(ui, app),
         Dialog::None => {}
     }
@@ -1710,6 +1729,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Filters", "Live preview effects for the active layer", Dialog::Filters);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
     menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer", Dialog::Import);
+    menu_item(ui, app, "Settings", "Gestures, input, canvas and storage", Dialog::Settings);
     menu_item(ui, app, "Help and Gestures", "Touch controls and tips", Dialog::Help);
     ui.add_space(4.0);
     if m3_button_sized(ui, "Resume Drawing", BtnKind::Outlined, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
@@ -2798,6 +2818,70 @@ fn help_dialog(ui: &mut egui::Ui, app: &mut App) {
         "Filters preview live; Apply commits, Cancel reverts.",
         "Projects autosave on pause and project switches.",
     ]);
+    if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
+        app.close_dialog();
+    }
+}
+
+fn setting_toggle(ui: &mut egui::Ui, label: &str, desc: &str, value: &mut bool) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, egui::CornerRadius::same(12), if resp.hovered() { SURF_HIGH } else { SURF_CONT });
+    p.text(
+        egui::pos2(rect.left() + 14.0, rect.center().y - 8.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        ON_SURF,
+    );
+    p.text(
+        egui::pos2(rect.left() + 14.0, rect.center().y + 9.0),
+        egui::Align2::LEFT_CENTER,
+        desc,
+        egui::FontId::proportional(9.5),
+        ON_SURF_VAR,
+    );
+    let sw = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 52.0, rect.center().y - 11.0),
+        egui::vec2(40.0, 22.0),
+    );
+    p.rect_filled(sw, egui::CornerRadius::same(11), if *value { PRIMARY } else { OUTLINE_VAR });
+    let knob_cx = if *value { sw.right() - 11.0 } else { sw.left() + 11.0 };
+    p.circle_filled(egui::pos2(knob_cx, sw.center().y), 8.0, if *value { ON_PRIMARY } else { ON_SURF });
+    if resp.clicked() {
+        *value = !*value;
+    }
+}
+
+fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
+    section_label(ui, "Touch and input");
+    setting_toggle(ui, "Multi-touch gestures", "Two-finger pinch zoom, twist rotate and pan", &mut app.settings_multi_touch);
+    ui.add_space(5.0);
+    setting_toggle(ui, "Twist to rotate", "Rotation from two-finger twist (needs multi-touch)", &mut app.settings_rotation);
+    ui.add_space(5.0);
+    setting_toggle(ui, "Pressure sensitivity", "Stylus pressure scales brush size and opacity", &mut app.settings_pressure);
+    ui.add_space(8.0);
+
+    section_label(ui, "Canvas");
+    setting_toggle(ui, "Grid overlay", "Draw a live grid over the canvas", &mut app.settings_grid);
+    if app.settings_grid {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for step in [16_u32, 32, 64, 128, 256] {
+                if chip(ui, &format!("{} px", step), app.settings_grid_step == step, true).clicked() {
+                    app.settings_grid_step = step;
+                }
+            }
+        });
+    }
+    ui.add_space(5.0);
+    setting_toggle(ui, "Compact toolbar", "Shorter bottom tool dock for more canvas", &mut app.settings_compact);
+    ui.add_space(8.0);
+
+    section_label(ui, "Storage");
+    setting_toggle(ui, "Autosave on pause", "Save the current project when the app backgrounds", &mut app.settings_autosave);
+    ui.add_space(10.0);
     if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
         app.close_dialog();
     }
