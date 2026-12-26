@@ -389,7 +389,7 @@ pub fn magic_wand(
     let n = w * h;
     let active_idx = canvas.active.min(canvas.layers.len() - 1);
     if sample_all_layers {
-        canvas.refresh_dirty();
+        canvas.recomposite_all();
     }
     let source: Vec<u8> = if sample_all_layers {
         canvas.composite.clone()
@@ -464,6 +464,7 @@ pub fn pick_color(canvas: &mut Canvas, x: u32, y: u32, sample_all_layers: bool) 
         return None;
     }
     if sample_all_layers {
+        canvas.recomposite_all();
         Some(canvas.composite_color(x, y))
     } else {
         let active_idx = canvas.active.min(canvas.layers.len() - 1);

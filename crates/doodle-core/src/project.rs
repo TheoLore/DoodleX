@@ -248,7 +248,7 @@ pub fn project_exists(root: &Path, id: &str) -> bool {
 pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64) -> Result<(), String> {
     let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| err_str("create project dir", e))?;
-    canvas.refresh_dirty();
+    canvas.recomposite_all();
     let mut metas = Vec::with_capacity(canvas.layers.len());
     for layer in &canvas.layers {
         let bytes = encode_png(&layer.pixels, canvas.width, canvas.height)?;
@@ -396,7 +396,7 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
 
 /// Flatten the canvas to a fresh straight-alpha buffer.
 pub fn flatten(canvas: &mut Canvas) -> Vec<u8> {
-    canvas.refresh_dirty();
+    canvas.recomposite_all();
     canvas.composite.clone()
 }
 

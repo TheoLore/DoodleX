@@ -3,6 +3,7 @@ name = "doodle-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 description = "Native Android UI and renderer for DoodleX"
 
 [lib]
