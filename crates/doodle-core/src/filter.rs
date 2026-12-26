@@ -774,7 +774,8 @@ mod tests {
         apply_filter(&mut c, FilterKind::ChromaticAberration, FilterParams { a: 2.0, b: 0.0 })
             .unwrap();
         assert_eq!(c.active_layer().pixel(10, 4).r, 255);
-        assert_eq!(c.active_layer().pixel(6, 4).r, 0);
+        assert_eq!(c.active_layer().pixel(6, 4).b, 0);
+        assert_eq!(c.active_layer().pixel(10, 4).b, 255);
 
         let mut c = white_canvas(16, 16);
         for y in 0..16 {
