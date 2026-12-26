@@ -3,6 +3,7 @@ use std::f32::consts::TAU;
 use android_activity::input::{KeyAction, Keycode, KeyEvent, MotionAction, MotionEvent};
 use doodle_core::brush::StrokeRuntime;
 use doodle_core::selection::Selection;
+use doodle_core::shape::{draw_shape, ShapeKind};
 use doodle_core::tools;
 
 use crate::state::{App, Dialog, Tool};
@@ -33,6 +34,11 @@ pub enum TouchMode {
         points: Vec<(f32, f32)>,
     },
     Gradient {
+        pointer_id: i32,
+        start: [f32; 2],
+        current: [f32; 2],
+    },
+    Shape {
         pointer_id: i32,
         start: [f32; 2],
         current: [f32; 2],
@@ -261,6 +267,16 @@ impl App {
                             };
                         }
                     }
+                    TouchMode::Shape { pointer_id, start, .. } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            self.touch.mode = TouchMode::Shape {
+                                pointer_id,
+                                start,
+                                current: c,
+                            };
+                        }
+                    }
                     TouchMode::Move {
                         pointer_id,
                         start,
@@ -436,6 +452,36 @@ impl App {
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
+                    TouchMode::Shape {
+                        pointer_id,
+                        start,
+                        current,
+                    } => {
+                        if action_pid == pointer_id {
+                            let cur = action_pos.map(|(p, _)| self.canvas_pt(p)).unwrap_or(current);
+                            let shape = match self.tool {
+                                Tool::ShapeLine => Some(ShapeKind::Line),
+                                Tool::ShapeRect => Some(ShapeKind::Rectangle),
+                                Tool::ShapeEllipse => Some(ShapeKind::Ellipse),
+                                _ => None,
+                            };
+                            if let Some(shape) = shape {
+                                self.canvas.edit_start();
+                                let diff = draw_shape(
+                                    &mut self.canvas,
+                                    shape,
+                                    (start[0], start[1]),
+                                    (cur[0], cur[1]),
+                                    self.primary,
+                                    self.brush_params.size,
+                                    self.brush_params.opacity,
+                                    self.shape_filled,
+                                );
+                                self.push_tiles(diff);
+                            }
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
                     TouchMode::Move { pointer_id, start, .. } => {
                         if action_pid == pointer_id {
                             if let Some((pos_px, _)) = action_pos {
@@ -567,6 +613,13 @@ impl App {
                         let sel = tools::magic_wand(&mut self.canvas, x, y, tol, contiguous, sample_all);
                         self.apply_selection(sel);
                     }
+                }
+                Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse => {
+                    mode = TouchMode::Shape {
+                        pointer_id,
+                        start: c,
+                        current: c,
+                    };
                 }
                 _ => {}
             }

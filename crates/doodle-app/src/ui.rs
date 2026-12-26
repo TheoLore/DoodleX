@@ -85,6 +85,7 @@ enum Icon {
     Picker,
     Move,
     Select,
+    Shape,
     Close,
     Eye,
     EyeOff,
@@ -195,6 +196,10 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egu
             line(&[(0.3, -0.72), (0.72, -0.72), (0.72, -0.3)]);
             line(&[(0.72, 0.3), (0.72, 0.72), (0.3, 0.72)]);
             line(&[(-0.3, 0.72), (-0.72, 0.72), (-0.72, 0.3)]);
+        }
+        Icon::Shape => {
+            line(&[(-0.7, -0.7), (0.7, -0.7), (0.7, 0.7), (-0.7, 0.7), (-0.7, -0.7)]);
+            line(&[(-0.7, 0.7), (0.7, -0.7)]);
         }
         Icon::Close => {
             line(&[(-0.62, -0.62), (0.62, 0.62)]);
@@ -351,6 +356,7 @@ fn icon_for_group(group: ToolGroup) -> Icon {
         ToolGroup::Picker => Icon::Picker,
         ToolGroup::Move => Icon::Move,
         ToolGroup::Select => Icon::Select,
+        ToolGroup::Shape => Icon::Shape,
     }
 }
 
@@ -365,6 +371,7 @@ fn short_group_label(group: ToolGroup) -> &'static str {
         ToolGroup::Picker => "Picker",
         ToolGroup::Move => "Move",
         ToolGroup::Select => "Select",
+        ToolGroup::Shape => "Shape",
     }
 }
 
@@ -1054,7 +1061,7 @@ fn bottom_panel(ctx: &egui::Context, app: &mut App) {
 
 fn group_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
     let gap = 2.0;
-    let tile_w = ((rect.width() - gap * 8.0) / 9.0).max(24.0);
+    let tile_w = ((rect.width() - gap * 9.0) / 10.0).max(24.0);
     let current = app.tool.group();
     for (i, group) in ToolGroup::ALL.iter().enumerate() {
         let tile = egui::Rect::from_min_size(
@@ -1191,6 +1198,17 @@ fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
                             if chip(ui, "Clip & Fill", false, true).clicked() {
                                 app.open_dialog(Dialog::Selection);
                             }
+                        }
+                        ToolGroup::Shape => {
+                            for tool in [Tool::ShapeLine, Tool::ShapeRect, Tool::ShapeEllipse] {
+                                if chip(ui, tool.label(), app.tool == tool, true).clicked() {
+                                    app.select_tool(tool);
+                                }
+                            }
+                            if chip(ui, if app.shape_filled { "Filled" } else { "Outline" }, app.shape_filled, true).clicked() {
+                                app.shape_filled = !app.shape_filled;
+                            }
+                            context_hint(ui, "Drag to draw");
                         }
                     }
                 });
@@ -1463,6 +1481,33 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                     p.circle_filled(pa, 5.0, PREVIEW);
                     p.circle_stroke(pb, 8.0, egui::Stroke::new(2.0_f32, PREVIEW));
                     p.circle_filled(pb, 2.8, PREVIEW);
+                }
+                TouchMode::Shape { start, current, .. } => {
+                    let a = t.canvas_to_screen_pt(*start);
+                    let b = t.canvas_to_screen_pt(*current);
+                    let pa = egui::pos2(a[0], a[1]);
+                    let pb = egui::pos2(b[0], b[1]);
+                    let stroke = egui::Stroke::new(1.8_f32, PREVIEW);
+                    match app.tool {
+                        Tool::ShapeLine => {
+                            p.line_segment([pa, pb], stroke);
+                        }
+                        Tool::ShapeRect => {
+                            let r = egui::Rect::from_two_pos(pa, pb);
+                            if app.shape_filled {
+                                p.rect_filled(r, egui::CornerRadius::same(0), egui::Color32::from_rgba_unmultiplied(255, 217, 138, 70));
+                            }
+                            p.rect_stroke(r, egui::CornerRadius::same(0), stroke, egui::StrokeKind::Inside);
+                        }
+                        Tool::ShapeEllipse => {
+                            let r = egui::Rect::from_two_pos(pa, pb);
+                            if app.shape_filled {
+                                p.ellipse_filled(r, egui::Color32::from_rgba_unmultiplied(255, 217, 138, 70));
+                            }
+                            p.ellipse_stroke(r, stroke);
+                        }
+                        _ => {}
+                    }
                 }
                 _ => {}
             }

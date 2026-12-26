@@ -13,6 +13,7 @@ pub mod layer;
 pub mod ops;
 pub mod project;
 pub mod selection;
+pub mod shape;
 pub mod tools;
 
 pub use blend::BlendMode;
@@ -22,3 +23,4 @@ pub use color::Color;
 pub use history::{History, HistoryEntry};
 pub use layer::Layer;
 pub use selection::{Selection, SelectionMode};
+pub use shape::{draw_shape, ShapeKind};

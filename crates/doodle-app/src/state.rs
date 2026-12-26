@@ -56,6 +56,9 @@ pub enum Tool {
     SelectRect,
     SelectLasso,
     MagicWand,
+    ShapeLine,
+    ShapeRect,
+    ShapeEllipse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +72,11 @@ pub enum ToolGroup {
     Picker,
     Move,
     Select,
+    Shape,
 }
 
 impl ToolGroup {
-    pub const ALL: [ToolGroup; 9] = [
+    pub const ALL: [ToolGroup; 10] = [
         ToolGroup::Brush,
         ToolGroup::Eraser,
         ToolGroup::Smudge,
@@ -82,6 +86,7 @@ impl ToolGroup {
         ToolGroup::Picker,
         ToolGroup::Move,
         ToolGroup::Select,
+        ToolGroup::Shape,
     ];
 
     pub fn label(self) -> &'static str {
@@ -95,6 +100,7 @@ impl ToolGroup {
             ToolGroup::Picker => "Picker",
             ToolGroup::Move => "Move",
             ToolGroup::Select => "Select",
+            ToolGroup::Shape => "Shape",
         }
     }
 
@@ -109,12 +115,13 @@ impl ToolGroup {
             ToolGroup::Picker => Tool::Eyedropper,
             ToolGroup::Move => Tool::Move,
             ToolGroup::Select => Tool::SelectRect,
+            ToolGroup::Shape => Tool::ShapeLine,
         }
     }
 }
 
 impl Tool {
-    pub const ALL: [Tool; 23] = [
+    pub const ALL: [Tool; 26] = [
         Tool::Pen,
         Tool::Pencil,
         Tool::Marker,
@@ -138,6 +145,9 @@ impl Tool {
         Tool::SelectRect,
         Tool::SelectLasso,
         Tool::MagicWand,
+        Tool::ShapeLine,
+        Tool::ShapeRect,
+        Tool::ShapeEllipse,
     ];
 
     pub fn label(self) -> &'static str {
@@ -165,6 +175,9 @@ impl Tool {
             Tool::SelectRect => "Rect Select",
             Tool::SelectLasso => "Lasso",
             Tool::MagicWand => "Magic Wand",
+            Tool::ShapeLine => "Line",
+            Tool::ShapeRect => "Rectangle",
+            Tool::ShapeEllipse => "Ellipse",
         }
     }
 
@@ -191,6 +204,7 @@ impl Tool {
             Tool::Eyedropper => ToolGroup::Picker,
             Tool::Move => ToolGroup::Move,
             Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand => ToolGroup::Select,
+            Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse => ToolGroup::Shape,
         }
     }
 
@@ -449,6 +463,7 @@ pub struct App {
     pub settings_grid_step: u32,
     pub settings_autosave: bool,
     pub settings_compact: bool,
+    pub shape_filled: bool,
 
     pub egui_events: Vec<egui::Event>,
     pub touch: TouchState,
@@ -578,6 +593,7 @@ impl App {
             settings_grid_step: 64,
             settings_autosave: true,
             settings_compact: false,
+            shape_filled: false,
             egui_events: Vec::new(),
             touch: TouchState::default(),
         }

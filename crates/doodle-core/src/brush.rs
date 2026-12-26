@@ -427,7 +427,7 @@ fn grain_noise(x: i32, y: i32) -> f32 {
 }
 
 #[inline]
-fn over_in_place(dst: &mut [u8], src: Color, sa: f32) {
+pub(crate) fn over_in_place(dst: &mut [u8], src: Color, sa: f32) {
     let sa = sa.clamp(0.0, 1.0);
     if sa <= 0.0 {
         return;
@@ -454,7 +454,7 @@ fn over_in_place(dst: &mut [u8], src: Color, sa: f32) {
 }
 
 #[inline]
-fn blend_locked_rgb(dst: &mut [u8], src: Color, wgt: f32) {
+pub(crate) fn blend_locked_rgb(dst: &mut [u8], src: Color, wgt: f32) {
     // Alpha lock: only recolor pixels that already have alpha, leaving alpha untouched.
     if dst[3] == 0 {
         return;
