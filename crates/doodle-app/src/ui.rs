@@ -396,7 +396,7 @@ fn m3_button_sized(
             egui::Color32::TRANSPARENT
         };
         let outline = if matches!(kind, BtnKind::Outlined) {
-            egui::Stroke::new(1.0, OUTLINE_VAR)
+            egui::Stroke::new(1.0_f32, OUTLINE_VAR)
         } else {
             egui::Stroke::NONE
         };
@@ -431,7 +431,7 @@ fn m3_button_sized(
                 } else {
                     egui::Color32::TRANSPARENT
                 };
-                (bg, ON_SURF, egui::Stroke::new(1.0, OUTLINE))
+                (bg, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
             }
             BtnKind::Text => {
                 let bg = if pressed {
@@ -502,15 +502,15 @@ fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::
     let p = ui.painter();
     let radius = egui::CornerRadius::same(14);
     let (bg, fg, outline) = if !enabled {
-        (egui::Color32::TRANSPARENT, OUTLINE, egui::Stroke::new(1.0, OUTLINE_VAR))
+        (egui::Color32::TRANSPARENT, OUTLINE, egui::Stroke::new(1.0_f32, OUTLINE_VAR))
     } else if selected {
-        (PRIMARY_CONT, ON_PRIMARY_CONT, egui::Stroke::new(1.0, PRIMARY))
+        (PRIMARY_CONT, ON_PRIMARY_CONT, egui::Stroke::new(1.0_f32, PRIMARY))
     } else if pressed {
-        (SURF_HIGH, ON_SURF, egui::Stroke::new(1.0, OUTLINE))
+        (SURF_HIGH, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
     } else if hovered {
-        (SURF_CONT, ON_SURF, egui::Stroke::new(1.0, OUTLINE))
+        (SURF_CONT, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
     } else {
-        (egui::Color32::TRANSPARENT, ON_SURF_VAR, egui::Stroke::new(1.0, OUTLINE_VAR))
+        (egui::Color32::TRANSPARENT, ON_SURF_VAR, egui::Stroke::new(1.0_f32, OUTLINE_VAR))
     };
     if bg != egui::Color32::TRANSPARENT {
         p.rect_filled(rect, radius, bg);
@@ -805,7 +805,7 @@ fn paint_swatch(
     if color.a > 0 {
         p.rect_filled(rect.shrink(1.0), egui::CornerRadius::same(radius.saturating_sub(1)), to_color32(color));
     }
-    p.rect_stroke(rect, cr, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, cr, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
 }
 
 fn swatch_button(
@@ -821,7 +821,7 @@ fn swatch_button(
         ui.painter().rect_stroke(
             rect.expand(2.0),
             egui::CornerRadius::same(7),
-            egui::Stroke::new(1.5, PRIMARY),
+            egui::Stroke::new(1.5_f32, PRIMARY),
             egui::StrokeKind::Inside,
         );
     }
@@ -841,7 +841,7 @@ fn bg_swatch(ui: &mut egui::Ui, bg: CanvasBg, selected: bool) -> egui::Response 
     p.rect_stroke(
         preview,
         egui::CornerRadius::same(8),
-        egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { PRIMARY } else { OUTLINE }),
+        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { PRIMARY } else { OUTLINE }),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -876,7 +876,7 @@ fn list_action(ui: &mut egui::Ui, title: &str, subtitle: &str, enabled: bool) ->
         egui::Color32::from_rgb(23, 29, 34)
     };
     p.rect_filled(rect, egui::CornerRadius::same(12), bg);
-    p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0, OUTLINE_VAR), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
@@ -909,21 +909,21 @@ fn set_visuals(ctx: &egui::Context) {
     visuals.faint_bg_color = SURF_CONT;
     visuals.extreme_bg_color = SURF_LOW;
     visuals.selection.bg_fill = PRIMARY_CONT;
-    visuals.selection.stroke = egui::Stroke::new(1.0, PRIMARY);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, PRIMARY);
     visuals.widgets.noninteractive.bg_fill = SURFACE;
     visuals.widgets.noninteractive.weak_bg_fill = SURFACE;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, ON_SURF);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
     visuals.widgets.inactive.bg_fill = SURF_HIGH;
     visuals.widgets.inactive.weak_bg_fill = SURF_CONT;
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, ON_SURF);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
     visuals.widgets.hovered.bg_fill = SURF_MAX;
     visuals.widgets.hovered.weak_bg_fill = SURF_HIGH;
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, ON_SURF);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
     visuals.widgets.active.bg_fill = PRIMARY_CONT;
     visuals.widgets.active.weak_bg_fill = PRIMARY_CONT;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, ON_PRIMARY_CONT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, ON_PRIMARY_CONT);
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
     visuals.window_corner_radius = egui::CornerRadius::same(18);
     visuals.menu_corner_radius = egui::CornerRadius::same(12);
@@ -951,7 +951,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(ui.max_rect().left(), ui.max_rect().bottom() - 0.5),
                     egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5),
                 ],
-                egui::Stroke::new(1.0, OUTLINE_VAR),
+                egui::Stroke::new(1.0_f32, OUTLINE_VAR),
             );
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
             ui.horizontal_centered(|ui| {
@@ -1036,7 +1036,7 @@ fn bottom_panel(ctx: &egui::Context, app: &mut App) {
             let rect = ui.max_rect();
             ui.painter().line_segment(
                 [egui::pos2(rect.left(), rect.top() + 0.5), egui::pos2(rect.right(), rect.top() + 0.5)],
-                egui::Stroke::new(1.0, OUTLINE_VAR),
+                egui::Stroke::new(1.0_f32, OUTLINE_VAR),
             );
             let x0 = rect.left() + 8.0;
             let x1 = rect.right() - 8.0;
@@ -1230,7 +1230,7 @@ fn dock_color_widget(ui: &mut egui::Ui, rect: egui::Rect, app: &mut App) {
     let prim_c = egui::pos2(rect.left() + 18.0, rect.center().y - 3.0);
     let sec_c = egui::pos2(rect.left() + 33.0, rect.center().y + 4.0);
     let p = ui.painter();
-    draw_color_dot(p, sec_c, 11.5, app.secondary, SURF_HIGH, egui::Stroke::new(1.0, OUTLINE));
+    draw_color_dot(p, sec_c, 11.5, app.secondary, SURF_HIGH, egui::Stroke::new(1.0_f32, OUTLINE));
     p.circle_filled(prim_c, 16.0, SURF_LOW);
     draw_color_dot(
         p,
@@ -1238,7 +1238,7 @@ fn dock_color_widget(ui: &mut egui::Ui, rect: egui::Rect, app: &mut App) {
         13.5,
         app.primary,
         SURF_HIGH,
-        egui::Stroke::new(1.2, mix(ON_SURF_VAR, SURF_LOW, 0.25)),
+        egui::Stroke::new(1.2_f32, mix(ON_SURF_VAR, SURF_LOW, 0.25)),
     );
     if resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -1252,7 +1252,7 @@ fn dock_color_widget(ui: &mut egui::Ui, rect: egui::Rect, app: &mut App) {
         }
     }
     if resp.hovered() {
-        p.circle_stroke(prim_c, 17.0, egui::Stroke::new(1.0, OUTLINE));
+        p.circle_stroke(prim_c, 17.0, egui::Stroke::new(1.0_f32, OUTLINE));
     }
 }
 
@@ -1377,7 +1377,7 @@ fn overlay_pill(p: &egui::Painter, rect: egui::Rect, text: &str, text_color: egu
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(13),
-        egui::Stroke::new(1.0, OUTLINE_VAR),
+        egui::Stroke::new(1.0_f32, OUTLINE_VAR),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -1428,7 +1428,7 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                     p.rect_stroke(
                         rect,
                         egui::CornerRadius::same(2),
-                        egui::Stroke::new(1.8, PREVIEW),
+                        egui::Stroke::new(1.8_f32, PREVIEW),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -1440,9 +1440,9 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                     let b = t.canvas_to_screen_pt(*current);
                     let pa = egui::pos2(a[0], a[1]);
                     let pb = egui::pos2(b[0], b[1]);
-                    p.line_segment([pa, pb], egui::Stroke::new(2.0, PREVIEW));
+                    p.line_segment([pa, pb], egui::Stroke::new(2.0_f32, PREVIEW));
                     p.circle_filled(pa, 5.0, PREVIEW);
-                    p.circle_stroke(pb, 8.0, egui::Stroke::new(2.0, PREVIEW));
+                    p.circle_stroke(pb, 8.0, egui::Stroke::new(2.0_f32, PREVIEW));
                     p.circle_filled(pb, 2.8, PREVIEW);
                 }
                 _ => {}
@@ -1469,7 +1469,7 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                 if matches!(app.symmetry, Symmetry::Radial(_)) {
                     let c = t.canvas_to_screen_pt([w * 0.5, h * 0.5]);
                     let pc = egui::pos2(c[0], c[1]);
-                    p.circle_stroke(pc, 12.0, egui::Stroke::new(1.2, guide));
+                    p.circle_stroke(pc, 12.0, egui::Stroke::new(1.2_f32, guide));
                     p.circle_filled(pc, 3.0, guide);
                 }
             }
@@ -1515,7 +1515,7 @@ fn toast(ctx: &egui::Context, app: &App) {
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgba_unmultiplied(33, 42, 49, 248))
-                .stroke(egui::Stroke::new(1.0, OUTLINE_VAR))
+                .stroke(egui::Stroke::new(1.0_f32, OUTLINE_VAR))
                 .inner_margin(egui::Margin::symmetric(12, 8))
                 .corner_radius(egui::CornerRadius::same(12))
                 .show(ui, |ui| {
@@ -1601,7 +1601,7 @@ fn dialog_layer(ctx: &egui::Context, app: &mut App) {
         .fill(SURFACE)
         .inner_margin(egui::Margin::same(14))
         .corner_radius(egui::CornerRadius::same(20))
-        .stroke(egui::Stroke::new(1.0, OUTLINE_VAR));
+        .stroke(egui::Stroke::new(1.0_f32, OUTLINE_VAR));
     let opened = app.dialog;
     let content_w = (app.screen_pt[0] - 52.0).clamp(290.0, 440.0);
     let scroll_h = (app.screen_pt[1] - 160.0).clamp(180.0, 660.0);
@@ -1829,7 +1829,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                             p.rect_stroke(
                                 thumb_rect,
                                 egui::CornerRadius::same(10),
-                                egui::Stroke::new(1.0, if is_current { PRIMARY } else { OUTLINE_VAR }),
+                                egui::Stroke::new(1.0_f32, if is_current { PRIMARY } else { OUTLINE_VAR }),
                                 egui::StrokeKind::Inside,
                             );
                             if thumb_resp.clicked() {
@@ -1945,7 +1945,7 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
     for row in &rows {
         let selected = row.id == active_id;
         let frame_fill = if selected { egui::Color32::from_rgb(25, 40, 47) } else { SURF_CONT };
-        let frame_stroke = if selected { egui::Stroke::new(1.0, PRIMARY) } else { egui::Stroke::new(1.0, OUTLINE_VAR) };
+        let frame_stroke = if selected { egui::Stroke::new(1.0_f32, PRIMARY) } else { egui::Stroke::new(1.0_f32, OUTLINE_VAR) };
         egui::Frame::NONE.fill(frame_fill).stroke(frame_stroke).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1961,7 +1961,7 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
                 if let Some(tex) = row.tex {
                     p.image(tex, thumb_rect.shrink(1.0), uv_rect(), egui::Color32::WHITE);
                 }
-                p.rect_stroke(thumb_rect, egui::CornerRadius::same(8), egui::Stroke::new(1.0, if selected { PRIMARY } else { OUTLINE_VAR }), egui::StrokeKind::Inside);
+                p.rect_stroke(thumb_rect, egui::CornerRadius::same(8), egui::Stroke::new(1.0_f32, if selected { PRIMARY } else { OUTLINE_VAR }), egui::StrokeKind::Inside);
                 if thumb_resp.clicked() {
                     if let Some(idx) = app.canvas.layer_index_by_id(row.id) {
                         select = Some(idx);
@@ -2113,7 +2113,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(1, 3, 2);
     ui.painter().add(egui::Shape::mesh(mesh));
-    ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0, OUTLINE_VAR), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
     if sv_resp.clicked() || sv_resp.dragged() {
         if let Some(pos) = sv_resp.interact_pointer_pos() {
             sat = ((pos.x - sv_rect.min.x) / sv_rect.width()).clamp(0.0, 1.0);
@@ -2123,8 +2123,8 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
     app.color_hsv[1] = sat;
     app.color_hsv[2] = val;
     let marker = egui::pos2(sv_rect.min.x + sat * sv_rect.width(), sv_rect.min.y + (1.0 - val) * sv_rect.height());
-    ui.painter().circle_stroke(marker, 7.0, egui::Stroke::new(2.0, egui::Color32::WHITE));
-    ui.painter().circle_stroke(marker, 8.5, egui::Stroke::new(1.0, egui::Color32::from_black_alpha(180)));
+    ui.painter().circle_stroke(marker, 7.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
+    ui.painter().circle_stroke(marker, 8.5, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(180)));
 
     ui.add_space(8.0);
     let bar_w = avail.min(360.0);
@@ -2140,7 +2140,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
         );
         ui.painter().rect_filled(r, 0.0, to_color32(c));
     }
-    ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0, OUTLINE_VAR), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
     if hue_resp.clicked() || hue_resp.dragged() {
         if let Some(pos) = hue_resp.interact_pointer_pos() {
             let t = ((pos.x - hue_rect.min.x) / hue_rect.width()).clamp(0.0, 1.0);
@@ -2165,7 +2165,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
         );
         ui.painter().rect_filled(r, 0.0, c);
     }
-    ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0, OUTLINE_VAR), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
     if alpha_resp.clicked() || alpha_resp.dragged() {
         if let Some(pos) = alpha_resp.interact_pointer_pos() {
             app.color_alpha = ((pos.x - alpha_rect.min.x) / alpha_rect.width()).clamp(0.0, 1.0);
@@ -2254,7 +2254,7 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
             let bg = if selected { PRIMARY_CONT } else if resp.hovered() { SURF_HIGH } else { SURF_CONT };
             let border = if selected { PRIMARY } else { OUTLINE_VAR };
             p.rect_filled(rect, egui::CornerRadius::same(12), bg);
-            p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
             let icon = if kind.is_eraser() { Icon::Eraser } else if *kind == BrushKind::Smudge { Icon::Smudge } else if *kind == BrushKind::Blur { Icon::Blur } else { Icon::Brush };
             draw_icon(p, icon, egui::pos2(rect.left() + 20.0, rect.center().y), 18.0, if selected { ON_PRIMARY_CONT } else { ON_SURF_VAR });
             p.text(egui::pos2(rect.left() + 40.0, rect.center().y - 7.0), egui::Align2::LEFT_CENTER, kind.label(), egui::FontId::proportional(12.5), if selected { ON_PRIMARY_CONT } else { ON_SURF });
