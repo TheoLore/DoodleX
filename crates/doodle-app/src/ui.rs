@@ -987,14 +987,6 @@ pub fn show_ui(ctx: &egui::Context, app: &mut App) {
     toast(ctx, app);
 }
 
-fn theme_bg(theme: ThemeMode) -> egui::Color32 {
-    match theme {
-        ThemeMode::Oled => egui::Color32::BLACK,
-        ThemeMode::Dark => BG,
-        ThemeMode::Light => egui::Color32::from_rgb(242, 246, 248),
-    }
-}
-
 fn theme_surface(theme: ThemeMode) -> egui::Color32 {
     match theme {
         ThemeMode::Oled => egui::Color32::from_rgb(8, 10, 12),
@@ -1513,7 +1505,7 @@ fn overlay_pill(p: &egui::Painter, rect: egui::Rect, text: &str, text_color: egu
 
 fn central_overlay(ctx: &egui::Context, app: &mut App) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(theme_bg(app.settings_theme)))
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let clip = ui.max_rect();
             let p = ui.painter_at(clip);

@@ -46,22 +46,25 @@ pub trait Renderer {
 }
 
 pub fn create_renderer(window_ptr: *mut c_void) -> Result<Box<dyn Renderer>, String> {
-    match vulkan::VulkanBackend::new(window_ptr) {
+    // Prefer the verified EGL/GLES3 backend by default. The Vulkan backend's
+    // hand-assembled SPIR-V modules currently contain invalid decorations and
+    // Vulkan 1.0/1.3 mismatches that cause black screens on Android drivers.
+    match gl::GlBackend::new(window_ptr) {
         Ok(b) => {
             log::info!(
-                "Vulkan backend selected: {} (max texture {})",
+                "GLES3 backend selected: {} (max texture {})",
                 b.capabilities().device_name,
                 b.capabilities().max_texture_size
             );
             return Ok(Box::new(b));
         }
         Err(e) => {
-            log::warn!("Vulkan unavailable ({e}); falling back to GLES3");
+            log::warn!("GLES3 unavailable ({e}); trying Vulkan fallback");
         }
     }
-    let b = gl::GlBackend::new(window_ptr)?;
+    let b = vulkan::VulkanBackend::new(window_ptr)?;
     log::info!(
-        "GLES3 backend selected: {} (max texture {})",
+        "Vulkan backend selected: {} (max texture {})",
         b.capabilities().device_name,
         b.capabilities().max_texture_size
     );
