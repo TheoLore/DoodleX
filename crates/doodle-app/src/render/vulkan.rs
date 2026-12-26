@@ -559,7 +559,7 @@ impl VulkanBackend {
                 vk::PipelineInputAssemblyStateCreateInfo::default()
                     .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
             let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(cb);
-            let dyn = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic);
+            let dyn_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic);
             let infos = [vk::GraphicsPipelineCreateInfo::default()
                 .stages(&stages)
                 .vertex_input_state(vi)
@@ -568,7 +568,7 @@ impl VulkanBackend {
                 .rasterization_state(&raster)
                 .multisample_state(&multisample)
                 .color_blend_state(&blend)
-                .dynamic_state(&dyn)
+                .dynamic_state(&dyn_state)
                 .layout(pipeline_layout)
                 .render_pass(render_pass)];
             let mut res = unsafe {
@@ -1166,7 +1166,7 @@ impl VulkanBackend {
         self.ensure_ui_vbo(self.ui_vertex_bytes.len())?;
 
         let mut offset = 0usize;
-        let mut canvas_copies: Vec<vk::BufferImageCopy<'static>> = Vec::new();
+        let mut canvas_copies: Vec<vk::BufferImageCopy> = Vec::new();
         unsafe {
             let map = vk_err(self.device.map_memory(
                 self.staging.memory,
@@ -1237,7 +1237,7 @@ impl VulkanBackend {
                     offset += (tw * th * 4 + 3) & !3;
                 }
             }
-            let mut ui_copies: Vec<(vk::Image, vk::BufferImageCopy<'static>, vk::ImageLayout)> =
+            let mut ui_copies: Vec<(vk::Image, vk::BufferImageCopy, vk::ImageLayout)> =
                 Vec::new();
             for u in &self.pending_tex_uploads {
                 std::ptr::copy_nonoverlapping(u.bytes.as_ptr(), map.add(offset), u.bytes.len());

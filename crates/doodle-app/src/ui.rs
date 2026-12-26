@@ -2246,7 +2246,6 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
     let bw = ((avail - 6.0) * 0.5).max(90.0);
     let mut picked: Option<BrushKind> = None;
     egui::Grid::new("brush_grid").num_columns(2).spacing(egui::vec2(6.0, 6.0)).show(ui, |ui| {
-        let mut col = 0usize;
         for kind in list {
             let selected = app.brush == *kind;
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(bw, 52.0), egui::Sense::click());
