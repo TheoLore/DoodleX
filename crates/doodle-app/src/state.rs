@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use doodle_core::brush::{BrushKind, BrushParams, StrokeRuntime, Symmetry};
 use doodle_core::canvas::{Canvas, CanvasSnapshot, TileDiff};
 use doodle_core::color::Color;
+use doodle_core::comic::{self, FrameOptions, MaterialOptions};
 use doodle_core::filter::{apply_filter, FilterKind, FilterParams};
 use doodle_core::history::{History, HistoryEntry};
 use doodle_core::ops::{self, Clipboard};
@@ -19,6 +20,7 @@ use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
 use doodle_core::text::{self, TextOptions};
 use doodle_core::tools::{self, FillOptions};
+use doodle_core::transform::{self, TransformParams};
 
 use crate::input::TouchState;
 
@@ -310,6 +312,9 @@ pub enum Dialog {
     Selection,
     Ruler,
     Text,
+    Transform,
+    Panels,
+    Materials,
     Settings,
     Help,
 }
@@ -481,6 +486,14 @@ pub struct App {
     pub text_pos: (f32, f32),
     pub text_new_layer: bool,
     pub text_upper: bool,
+    pub transform_params: TransformParams,
+    pub transform_orig: Option<CanvasSnapshot>,
+    pub transform_uniform: bool,
+    pub transform_dirty: bool,
+    pub frame_opts: FrameOptions,
+    pub frame_new_layer: bool,
+    pub material_opts: MaterialOptions,
+    pub material_new_layer: bool,
 
     pub egui_events: Vec<egui::Event>,
     pub touch: TouchState,
@@ -554,6 +567,91 @@ impl App {
             }
         }
         self.close_dialog();
+    }
+
+    pub fn apply_panels(&mut self) {
+        let mut opts = self.frame_opts;
+        opts.border_color = self.primary;
+        if self.frame_new_layer {
+            let name = format!("Panels: {}", opts.layout.label());
+            self.structural(|canvas| {
+                canvas.add_layer_above();
+                canvas.active_layer_mut().name = name;
+                let _ = comic::render_frame_layout(canvas, &opts);
+            });
+            self.notify("Comic panels added");
+        } else {
+            let diff = comic::render_frame_layout(&mut self.canvas, &opts);
+            self.push_tiles(diff);
+            self.notify("Comic panels drawn");
+        }
+        self.close_dialog();
+    }
+
+    pub fn apply_material(&mut self) {
+        let mut opts = self.material_opts;
+        opts.color = self.primary;
+        if self.material_new_layer {
+            let name = format!("Mat: {}", opts.kind.label());
+            self.structural(|canvas| {
+                canvas.add_layer_above();
+                canvas.active_layer_mut().name = name;
+                let _ = comic::render_material(canvas, &opts);
+            });
+            self.notify(format!("{} added on new layer", opts.kind.label()));
+        } else {
+            let diff = comic::render_material(&mut self.canvas, &opts);
+            if diff.is_some() {
+                self.push_tiles(diff);
+                self.notify(format!("{} applied", opts.kind.label()));
+            } else {
+                self.notify("Nothing drawn (check selection or opacity)");
+            }
+        }
+        self.close_dialog();
+    }
+
+    pub fn preview_transform(&mut self) {
+        if self.dialog != Dialog::Transform {
+            return;
+        }
+        let Some(orig) = self.transform_orig.clone() else {
+            return;
+        };
+        self.canvas.restore(&orig);
+        let _ = transform::transform_active(&mut self.canvas, &self.transform_params);
+        self.transform_dirty = false;
+    }
+
+    pub fn cancel_transform(&mut self) {
+        if let Some(orig) = self.transform_orig.take() {
+            self.canvas.restore(&orig);
+        }
+        self.transform_params = TransformParams::default();
+        self.transform_dirty = false;
+        self.dialog = Dialog::None;
+    }
+
+    pub fn apply_transform(&mut self) {
+        let Some(orig) = self.transform_orig.take() else {
+            self.dialog = Dialog::None;
+            return;
+        };
+        self.canvas.restore(&orig);
+        let params = self.transform_params;
+        if !params.is_identity() {
+            let before = self.canvas.snapshot();
+            let changed = transform::transform_active(&mut self.canvas, &params);
+            if changed {
+                let after = self.canvas.snapshot();
+                self.history.push(HistoryEntry::Structural { before, after });
+                self.mark_dirty();
+                self.notify("Transform applied");
+            }
+        }
+        self.transform_params = TransformParams::default();
+        self.transform_dirty = false;
+        self.dialog = Dialog::None;
     }
 
     pub fn new_from_paths(
@@ -682,6 +780,14 @@ impl App {
             text_pos: (canvas_w as f32 * 0.5, canvas_h as f32 * 0.5),
             text_new_layer: true,
             text_upper: false,
+            transform_params: TransformParams::default(),
+            transform_orig: None,
+            transform_uniform: true,
+            transform_dirty: false,
+            frame_opts: FrameOptions::default(),
+            frame_new_layer: true,
+            material_opts: MaterialOptions::default(),
+            material_new_layer: true,
             egui_events: Vec::new(),
             touch: TouchState::default(),
         }
@@ -770,6 +876,9 @@ impl App {
         self.filter_orig = None;
         self.filter_action = None;
         self.filter_dirty = false;
+        self.transform_orig = None;
+        self.transform_params = TransformParams::default();
+        self.transform_dirty = false;
         self.confirm_delete = None;
         self.move_base = None;
         self.move_sel_base = None;
@@ -1461,6 +1570,9 @@ impl App {
         if self.dialog == Dialog::Filters && dialog != Dialog::Filters {
             self.cancel_filter_preview();
         }
+        if self.dialog == Dialog::Transform && dialog != Dialog::Transform {
+            self.cancel_transform();
+        }
         self.confirm_delete = None;
         self.dialog = dialog;
         match dialog {
@@ -1477,6 +1589,14 @@ impl App {
                 self.filter_params = self.filter_kind.params();
                 self.preview_filter();
             }
+            Dialog::Transform => {
+                self.save_now(false);
+                if self.transform_orig.is_none() {
+                    self.transform_orig = Some(self.canvas.snapshot());
+                }
+                self.transform_params = TransformParams::default();
+                self.transform_dirty = false;
+            }
             _ => {}
         }
     }
@@ -1485,6 +1605,9 @@ impl App {
         self.finish_layer_edit();
         if self.dialog == Dialog::Filters {
             self.cancel_filter_preview();
+        }
+        if self.dialog == Dialog::Transform {
+            self.cancel_transform();
         }
         self.confirm_delete = None;
         self.dialog = Dialog::None;

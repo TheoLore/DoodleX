@@ -1,11 +1,13 @@
 use doodle_core::blend::BlendMode;
 use doodle_core::brush::{BrushKind, BrushParams, Symmetry};
 use doodle_core::color::Color;
+use doodle_core::comic::{FrameLayout, MaterialKind};
 use doodle_core::filter::FilterKind;
 use doodle_core::project::ProjectSort;
 use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
 use doodle_core::text::{layout_text_segments, TextAlign};
+use doodle_core::transform::TransformParams;
 
 use crate::input::TouchMode;
 use crate::state::{
@@ -1221,10 +1223,13 @@ fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
                             let _ = chip(ui, &format!("Picked {}", hex), false, false);
                         }
                         ToolGroup::Move => {
-                            context_hint(ui, "Drag canvas to move active layer or selection");
+                            if chip(ui, "Transform...", false, true).clicked() {
+                                app.open_dialog(Dialog::Transform);
+                            }
                             if app.canvas.selection.is_some() && chip(ui, "Deselect", false, true).clicked() {
                                 app.clear_selection();
                             }
+                            context_hint(ui, "Drag to move or open Transform");
                         }
                         ToolGroup::Select => {
                             for tool in [Tool::SelectRect, Tool::SelectLasso, Tool::MagicWand] {
@@ -1759,6 +1764,9 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::Selection => ("Selection and Clipboard", "Fill, move, copy and paste"),
         Dialog::Ruler => ("Drawing Rulers", "Snap strokes to lines, circles and ellipses"),
         Dialog::Text => ("Text Tool", "Stamp anti-aliased vector text onto canvas"),
+        Dialog::Transform => ("Transform", "Scale, rotate, flip and offset live"),
+        Dialog::Panels => ("Comic Panels", "Generate panel frames and gutters"),
+        Dialog::Materials => ("Material Library", "Halftones, speed lines and bubbles"),
         Dialog::Settings => ("Settings", "Gestures, input, canvas and storage"),
         Dialog::Help => ("Help", "Gestures and quick tips"),
         Dialog::None => ("", ""),
@@ -1865,6 +1873,9 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::Selection => selection_dialog(ui, app),
         Dialog::Ruler => ruler_dialog(ui, app),
         Dialog::Text => text_dialog(ui, app),
+        Dialog::Transform => transform_dialog(ui, app),
+        Dialog::Panels => panels_dialog(ui, app),
+        Dialog::Materials => materials_dialog(ui, app),
         Dialog::Settings => settings_dialog(ui, app),
         Dialog::Help => help_dialog(ui, app),
         Dialog::None => {}
@@ -1925,6 +1936,9 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Filters", "Live preview effects for the active layer", Dialog::Filters);
     menu_item(ui, app, "Drawing Rulers", "Straight, parallel, circle and ellipse guides", Dialog::Ruler);
     menu_item(ui, app, "Text Tool", "Add multi-line rotated text to a layer", Dialog::Text);
+    menu_item(ui, app, "Transform Layer", "Scale, rotate, flip and move with live preview", Dialog::Transform);
+    menu_item(ui, app, "Comic Frame Divider", "Create manga and comic panel layouts", Dialog::Panels);
+    menu_item(ui, app, "Material Library", "Screentones, speed lines, crosshatch and bubbles", Dialog::Materials);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
     menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer", Dialog::Import);
     menu_item(ui, app, "Settings", "Gestures, input, canvas and storage", Dialog::Settings);
@@ -3213,6 +3227,184 @@ fn text_dialog(ui: &mut egui::Ui, app: &mut App) {
         ui.spacing_mut().item_spacing.x = 6.0;
         if m3_button_sized(ui, "Stamp Text", BtnKind::Filled, !app.text_buf.trim().is_empty(), egui::vec2(half, 38.0), 12.5).clicked() {
             app.stamp_text();
+        }
+        if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.close_dialog();
+        }
+    });
+}
+
+fn transform_dialog(ui: &mut egui::Ui, app: &mut App) {
+    let hw = (app.canvas.width as f32 * 0.8).max(64.0);
+    let hh = (app.canvas.height as f32 * 0.8).max(64.0);
+    let mut dirty = false;
+
+    card(ui, |ui| {
+        section_label(ui, "Scale and rotation");
+        let mut sx_pct = app.transform_params.scale_x * 100.0;
+        let label_x = if app.transform_uniform { "Scale" } else { "Scale X" };
+        if m3_slider(ui, label_x, &mut sx_pct, 10.0, 400.0, ValFmt::Int, "%") {
+            let s = (sx_pct / 100.0).clamp(0.1, 4.0);
+            app.transform_params.scale_x = s;
+            if app.transform_uniform {
+                app.transform_params.scale_y = s;
+            }
+            dirty = true;
+        }
+        if !app.transform_uniform {
+            let mut sy_pct = app.transform_params.scale_y * 100.0;
+            if m3_slider(ui, "Scale Y", &mut sy_pct, 10.0, 400.0, ValFmt::Int, "%") {
+                app.transform_params.scale_y = (sy_pct / 100.0).clamp(0.1, 4.0);
+                dirty = true;
+            }
+        }
+        if m3_slider(ui, "Angle", &mut app.transform_params.angle_deg, -180.0, 180.0, ValFmt::Int, " deg") {
+            dirty = true;
+        }
+        if m3_slider(ui, "Offset X", &mut app.transform_params.tx, -hw, hw, ValFmt::Int, " px") {
+            dirty = true;
+        }
+        if m3_slider(ui, "Offset Y", &mut app.transform_params.ty, -hh, hh, ValFmt::Int, " px") {
+            dirty = true;
+        }
+    });
+
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        if chip(ui, "Uniform", app.transform_uniform, true).clicked() {
+            app.transform_uniform = !app.transform_uniform;
+            if app.transform_uniform {
+                app.transform_params.scale_y = app.transform_params.scale_x;
+                dirty = true;
+            }
+        }
+        if chip(ui, "Flip H", app.transform_params.flip_h, true).clicked() {
+            app.transform_params.flip_h = !app.transform_params.flip_h;
+            dirty = true;
+        }
+        if chip(ui, "Flip V", app.transform_params.flip_v, true).clicked() {
+            app.transform_params.flip_v = !app.transform_params.flip_v;
+            dirty = true;
+        }
+        if chip(ui, "-90 deg", false, true).clicked() {
+            app.transform_params.angle_deg = (app.transform_params.angle_deg - 90.0).rem_euclid(360.0);
+            if app.transform_params.angle_deg > 180.0 {
+                app.transform_params.angle_deg -= 360.0;
+            }
+            dirty = true;
+        }
+        if chip(ui, "+90 deg", false, true).clicked() {
+            app.transform_params.angle_deg = (app.transform_params.angle_deg + 90.0).rem_euclid(360.0);
+            if app.transform_params.angle_deg > 180.0 {
+                app.transform_params.angle_deg -= 360.0;
+            }
+            dirty = true;
+        }
+        if chip(ui, "Reset", false, !app.transform_params.is_identity()).clicked() {
+            app.transform_params = TransformParams::default();
+            dirty = true;
+        }
+    });
+
+    if dirty {
+        app.preview_transform();
+    }
+
+    ui.add_space(10.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(ui, "Apply", BtnKind::Filled, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.apply_transform();
+        }
+        if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.cancel_transform();
+        }
+    });
+}
+
+fn panels_dialog(ui: &mut egui::Ui, app: &mut App) {
+    section_label(ui, "Layout preset");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for layout in FrameLayout::ALL {
+            if chip(ui, layout.label(), app.frame_opts.layout == layout, true).clicked() {
+                app.frame_opts.layout = layout;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    card(ui, |ui| {
+        section_label(ui, "Frame geometry");
+        let max_m = (app.canvas.width.min(app.canvas.height) as f32 * 0.25).max(32.0);
+        m3_slider(ui, "Outer margin", &mut app.frame_opts.margin, 0.0, max_m, ValFmt::Int, " px");
+        m3_slider(ui, "Gutter width", &mut app.frame_opts.gutter, 0.0, max_m, ValFmt::Int, " px");
+        m3_slider(ui, "Border thickness", &mut app.frame_opts.border_width, 1.0, 32.0, ValFmt::Int, " px");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 5);
+            hint_text(ui, "Border uses the active primary color");
+        });
+    });
+    ui.add_space(6.0);
+    setting_toggle(ui, "Fill gutters white", "Opaque white outside panel borders", &mut app.frame_opts.fill_gutters);
+    ui.add_space(5.0);
+    setting_toggle(ui, "New layer", "Create a separate Panels layer", &mut app.frame_new_layer);
+    ui.add_space(8.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(ui, "Create Panels", BtnKind::Filled, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.apply_panels();
+        }
+        if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.close_dialog();
+        }
+    });
+}
+
+fn materials_dialog(ui: &mut egui::Ui, app: &mut App) {
+    section_label(ui, "Material type");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for kind in MaterialKind::ALL {
+            if chip(ui, kind.label(), app.material_opts.kind == kind, true).clicked() {
+                app.material_opts.kind = kind;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    card(ui, |ui| {
+        section_label(ui, "Parameters");
+        m3_slider(ui, "Scale", &mut app.material_opts.scale, 6.0, 128.0, ValFmt::Int, " px");
+        m3_slider(ui, "Density", &mut app.material_opts.density, 0.1, 0.9, ValFmt::Percent, "");
+        if matches!(
+            app.material_opts.kind,
+            MaterialKind::Halftone
+                | MaterialKind::Lines
+                | MaterialKind::Crosshatch
+                | MaterialKind::Checker
+        ) {
+            m3_slider(ui, "Angle", &mut app.material_opts.angle_deg, -180.0, 180.0, ValFmt::Int, " deg");
+        }
+        m3_slider(ui, "Opacity", &mut app.material_opts.opacity, 0.05, 1.0, ValFmt::Percent, "");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 5);
+            hint_text(ui, "Uses primary color and active selection");
+        });
+    });
+    ui.add_space(6.0);
+    setting_toggle(ui, "New layer", "Place material on its own layer", &mut app.material_new_layer);
+    ui.add_space(8.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(ui, "Insert Material", BtnKind::Filled, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.apply_material();
         }
         if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
             app.close_dialog();
