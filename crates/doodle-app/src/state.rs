@@ -13,11 +13,12 @@ use doodle_core::history::{History, HistoryEntry};
 use doodle_core::ops::{self, Clipboard};
 use doodle_core::project::{
     delete_project, duplicate_project, export_jpeg, export_png, fit_center_rgba, import_image_file,
-    list_projects, load_project, new_project_id, project_exists, rename_project, save_project,
-    save_project_named, sort_projects, ProjectInfo, ProjectSort,
+    list_projects, load_project, make_thumbnail, new_project_id, project_exists, rename_project,
+    save_project, save_project_named, sort_projects, ProjectInfo, ProjectSort,
 };
 use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
+use doodle_core::settings::{load_settings, save_settings, ThemeMode, UserSettings};
 use doodle_core::text::{self, TextOptions};
 use doodle_core::tools::{self, FillOptions};
 use doodle_core::transform::{self, TransformParams};
@@ -479,6 +480,15 @@ pub struct App {
     pub settings_compact: bool,
     pub settings_two_finger_undo: bool,
     pub settings_three_finger_redo: bool,
+    pub settings_theme: ThemeMode,
+    pub settings_path: PathBuf,
+    pub show_reference: bool,
+    pub ref_pos: [f32; 2],
+    pub ref_large: bool,
+    pub ref_use_image: bool,
+    pub ref_dirty: bool,
+    pub ref_rgba: Option<(u32, u32, Vec<u8>)>,
+    pub ref_tex: Option<egui::TextureHandle>,
     pub fullscreen: bool,
     pub shape_filled: bool,
     pub text_buf: String,
@@ -521,6 +531,92 @@ impl App {
     pub fn fullscreen_exit_rect(&self) -> [f32; 4] {
         let w = self.screen_pt[0].max(120.0);
         [w - 94.0, 12.0, w - 12.0, 44.0]
+    }
+
+    pub fn ref_rect(&self) -> [f32; 4] {
+        let rw = if self.ref_large { 172.0 } else { 118.0 };
+        let rh = if self.ref_large { 196.0 } else { 142.0 };
+        let max_x = (self.screen_pt[0] - rw - 6.0).max(6.0);
+        let max_y = (self.screen_pt[1] - self.bottom_h() - rh - 6.0).max(self.top_h() + 6.0);
+        let x0 = self.ref_pos[0].clamp(6.0, max_x);
+        let y0 = self.ref_pos[1].clamp(self.top_h() + 6.0, max_y);
+        [x0, y0, x0 + rw, y0 + rh]
+    }
+
+    pub fn current_settings(&self) -> UserSettings {
+        UserSettings {
+            theme: self.settings_theme,
+            multi_touch: self.settings_multi_touch,
+            rotation: self.settings_rotation,
+            two_finger_undo: self.settings_two_finger_undo,
+            three_finger_redo: self.settings_three_finger_redo,
+            pressure: self.settings_pressure,
+            grid: self.settings_grid,
+            grid_step: self.settings_grid_step,
+            autosave: self.settings_autosave,
+            compact_toolbar: self.settings_compact,
+        }
+    }
+
+    pub fn save_user_settings(&self) {
+        let _ = save_settings(&self.settings_path, &self.current_settings());
+    }
+
+    pub fn toggle_reference(&mut self) {
+        self.show_reference = !self.show_reference;
+        if self.show_reference && !self.ref_use_image {
+            self.ref_dirty = true;
+        }
+    }
+
+    pub fn load_reference_from_import(&mut self, idx: usize) {
+        let Some(file) = self.import_files.get(idx) else {
+            return;
+        };
+        match import_image_file(&file.path) {
+            Ok((w, h, pixels)) => {
+                let thumb = make_thumbnail(&pixels, w, h, 384);
+                self.ref_rgba = Some((thumb.width, thumb.height, thumb.pixels));
+                self.ref_tex = None;
+                self.ref_use_image = true;
+                self.ref_dirty = false;
+                self.show_reference = true;
+                self.dialog = Dialog::None;
+                self.notify("Reference image loaded");
+            }
+            Err(e) => self.notify(format!("Reference failed: {e}")),
+        }
+    }
+
+    pub fn ensure_reference_tex(&mut self, ctx: &egui::Context) {
+        if !self.show_reference {
+            return;
+        }
+        if !self.ref_use_image && (self.ref_dirty || self.ref_tex.is_none()) {
+            self.canvas.refresh_dirty();
+            let thumb = make_thumbnail(
+                &self.canvas.composite,
+                self.canvas.width,
+                self.canvas.height,
+                256,
+            );
+            self.ref_rgba = Some((thumb.width, thumb.height, thumb.pixels));
+            self.ref_tex = None;
+            self.ref_dirty = false;
+        }
+        if self.ref_tex.is_none() {
+            if let Some((w, h, pixels)) = self.ref_rgba.as_ref() {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [*w as usize, *h as usize],
+                    pixels,
+                );
+                self.ref_tex = Some(ctx.load_texture(
+                    "doodle_ref_window",
+                    img,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
     }
 
     pub fn toggle_fullscreen(&mut self) {
@@ -663,6 +759,12 @@ impl App {
         let _ = fs::create_dir_all(&export_dir);
         let _ = fs::create_dir_all(&import_dir);
 
+        let settings_path = projects_dir
+            .parent()
+            .map(|p| p.join("settings.json"))
+            .unwrap_or_else(|| projects_dir.join("settings.json"));
+        let loaded_settings = load_settings(&settings_path);
+
         let now = now_ms();
         let mut canvas: Option<Canvas> = None;
         let mut project_id = String::new();
@@ -764,15 +866,24 @@ impl App {
             hex_buf: String::new(),
             hex_editing: false,
             palette_sel: None,
-            settings_multi_touch: true,
-            settings_rotation: true,
-            settings_pressure: true,
-            settings_grid: false,
-            settings_grid_step: 64,
-            settings_autosave: true,
-            settings_compact: false,
-            settings_two_finger_undo: true,
-            settings_three_finger_redo: true,
+            settings_multi_touch: loaded_settings.multi_touch,
+            settings_rotation: loaded_settings.rotation,
+            settings_pressure: loaded_settings.pressure,
+            settings_grid: loaded_settings.grid,
+            settings_grid_step: loaded_settings.grid_step,
+            settings_autosave: loaded_settings.autosave,
+            settings_compact: loaded_settings.compact_toolbar,
+            settings_two_finger_undo: loaded_settings.two_finger_undo,
+            settings_three_finger_redo: loaded_settings.three_finger_redo,
+            settings_theme: loaded_settings.theme,
+            settings_path,
+            show_reference: false,
+            ref_pos: [12.0, TOP_H + 12.0],
+            ref_large: false,
+            ref_use_image: false,
+            ref_dirty: true,
+            ref_rgba: None,
+            ref_tex: None,
             fullscreen: false,
             shape_filled: false,
             text_buf: String::from("DoodleX"),
@@ -805,6 +916,9 @@ impl App {
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
         self.layer_thumbs.clear();
+        if !self.ref_use_image {
+            self.ref_dirty = true;
+        }
     }
 
     pub fn set_screen(&mut self, sw: u32, sh: u32) {
@@ -1608,6 +1722,9 @@ impl App {
         }
         if self.dialog == Dialog::Transform {
             self.cancel_transform();
+        }
+        if self.dialog == Dialog::Settings {
+            self.save_user_settings();
         }
         self.confirm_delete = None;
         self.dialog = Dialog::None;

@@ -199,8 +199,12 @@ impl App {
                     self.touch.tap_moved = false;
                     let pt = self.ev_pt(pos_px);
                     let exit_hit = self.fullscreen && rect_contains(self.fullscreen_exit_rect(), pt);
+                    let ref_hit = self.show_reference
+                        && self.dialog == Dialog::None
+                        && rect_contains(self.ref_rect(), pt);
                     let outside = self.dialog != Dialog::None
                         || exit_hit
+                        || ref_hit
                         || !self.transform().viewport_contains_pt(pt);
                     if outside {
                         self.touch.clear_tap();

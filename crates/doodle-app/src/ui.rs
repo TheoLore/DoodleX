@@ -6,6 +6,7 @@ use doodle_core::filter::FilterKind;
 use doodle_core::project::ProjectSort;
 use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
+use doodle_core::settings::ThemeMode;
 use doodle_core::text::{layout_text_segments, TextAlign};
 use doodle_core::transform::TransformParams;
 
@@ -929,17 +930,31 @@ fn list_action(ui: &mut egui::Ui, title: &str, subtitle: &str, enabled: bool) ->
     resp
 }
 
-fn set_visuals(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
+fn set_visuals(ctx: &egui::Context, theme: ThemeMode) {
+    let mut visuals = if theme == ThemeMode::Light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    let bg = match theme {
+        ThemeMode::Oled => egui::Color32::BLACK,
+        ThemeMode::Dark => BG,
+        ThemeMode::Light => egui::Color32::from_rgb(242, 246, 248),
+    };
+    let surf = match theme {
+        ThemeMode::Oled => egui::Color32::from_rgb(10, 12, 14),
+        ThemeMode::Dark => SURFACE,
+        ThemeMode::Light => egui::Color32::from_rgb(252, 254, 255),
+    };
     visuals.override_text_color = Some(ON_SURF);
-    visuals.panel_fill = BG;
-    visuals.window_fill = SURFACE;
+    visuals.panel_fill = bg;
+    visuals.window_fill = surf;
     visuals.faint_bg_color = SURF_CONT;
     visuals.extreme_bg_color = SURF_LOW;
     visuals.selection.bg_fill = PRIMARY_CONT;
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.noninteractive.bg_fill = SURFACE;
-    visuals.widgets.noninteractive.weak_bg_fill = SURFACE;
+    visuals.widgets.noninteractive.bg_fill = surf;
+    visuals.widgets.noninteractive.weak_bg_fill = surf;
     visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
     visuals.widgets.inactive.bg_fill = SURF_HIGH;
     visuals.widgets.inactive.weak_bg_fill = SURF_CONT;
@@ -959,18 +974,39 @@ fn set_visuals(ctx: &egui::Context) {
 }
 
 pub fn show_ui(ctx: &egui::Context, app: &mut App) {
-    set_visuals(ctx);
+    set_visuals(ctx, app.settings_theme);
     if !app.fullscreen {
         top_panel(ctx, app);
         bottom_panel(ctx, app);
     }
     central_overlay(ctx, app);
+    if app.show_reference && app.dialog == Dialog::None {
+        reference_window(ctx, app);
+    }
     dialog_layer(ctx, app);
     toast(ctx, app);
 }
 
+fn theme_bg(theme: ThemeMode) -> egui::Color32 {
+    match theme {
+        ThemeMode::Oled => egui::Color32::BLACK,
+        ThemeMode::Dark => BG,
+        ThemeMode::Light => egui::Color32::from_rgb(242, 246, 248),
+    }
+}
+
+fn theme_surface(theme: ThemeMode) -> egui::Color32 {
+    match theme {
+        ThemeMode::Oled => egui::Color32::from_rgb(8, 10, 12),
+        ThemeMode::Dark => SURFACE,
+        ThemeMode::Light => egui::Color32::from_rgb(252, 254, 255),
+    }
+}
+
 fn top_panel(ctx: &egui::Context, app: &mut App) {
-    let frame = egui::Frame::NONE.fill(SURFACE).inner_margin(egui::Margin::symmetric(10, 0));
+    let frame = egui::Frame::NONE
+        .fill(theme_surface(app.settings_theme))
+        .inner_margin(egui::Margin::symmetric(10, 0));
     egui::TopBottomPanel::top("studio_top")
         .exact_height(TOP_H)
         .resizable(false)
@@ -1084,7 +1120,12 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
 }
 
 fn bottom_panel(ctx: &egui::Context, app: &mut App) {
-    let frame = egui::Frame::NONE.fill(SURF_LOW).inner_margin(egui::Margin::same(0));
+    let fill = if app.settings_theme == ThemeMode::Oled {
+        egui::Color32::from_rgb(6, 8, 10)
+    } else {
+        SURF_LOW
+    };
+    let frame = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::same(0));
     egui::TopBottomPanel::bottom("studio_bottom")
         .exact_height(app.bottom_h())
         .resizable(false)
@@ -1472,7 +1513,7 @@ fn overlay_pill(p: &egui::Painter, rect: egui::Rect, text: &str, text_color: egu
 
 fn central_overlay(ctx: &egui::Context, app: &mut App) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(BG))
+        .frame(egui::Frame::NONE.fill(theme_bg(app.settings_theme)))
         .show(ctx, |ui| {
             let clip = ui.max_rect();
             let p = ui.painter_at(clip);
@@ -1720,6 +1761,110 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
         });
 }
 
+fn reference_window(ctx: &egui::Context, app: &mut App) {
+    app.ensure_reference_tex(ctx);
+    let r = app.ref_rect();
+    let win_rect = egui::Rect::from_min_max(egui::pos2(r[0], r[1]), egui::pos2(r[2], r[3]));
+    egui::Area::new(egui::Id::new("doodle_reference_area"))
+        .fixed_pos(win_rect.min)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(win_rect.size(), egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            let bg = if app.settings_theme == ThemeMode::Oled {
+                egui::Color32::from_rgba_unmultiplied(8, 10, 12, 244)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(20, 25, 29, 238)
+            };
+            p.rect_filled(rect, egui::CornerRadius::same(12), bg);
+            p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, OUTLINE), egui::StrokeKind::Inside);
+
+            // Header bar (draggable)
+            let hdr_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 24.0));
+            let close_rect = egui::Rect::from_min_size(egui::pos2(hdr_rect.right() - 22.0, hdr_rect.top() + 2.0), egui::vec2(20.0, 20.0));
+            let size_rect = egui::Rect::from_min_size(egui::pos2(hdr_rect.right() - 44.0, hdr_rect.top() + 2.0), egui::vec2(20.0, 20.0));
+            let drag_rect = egui::Rect::from_min_max(hdr_rect.min, egui::pos2(size_rect.left() - 2.0, hdr_rect.bottom()));
+
+            let drag_resp = ui.interact(drag_rect, ui.id().with("ref_drag"), egui::Sense::drag());
+            if drag_resp.dragged() {
+                let d = drag_resp.drag_delta();
+                app.ref_pos[0] = r[0] + d.x;
+                app.ref_pos[1] = r[1] + d.y;
+            }
+            p.text(
+                egui::pos2(hdr_rect.left() + 8.0, hdr_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                if app.ref_use_image { "Reference" } else { "Overview" },
+                egui::FontId::proportional(10.0),
+                ON_SURF_VAR,
+            );
+
+            let size_resp = ui.interact(size_rect, ui.id().with("ref_size"), egui::Sense::click());
+            p.text(
+                size_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                if app.ref_large { "S" } else { "L" },
+                egui::FontId::proportional(10.0),
+                if size_resp.hovered() { PRIMARY } else { ON_SURF },
+            );
+            if size_resp.clicked() {
+                app.ref_large = !app.ref_large;
+            }
+
+            let close_resp = ui.interact(close_rect, ui.id().with("ref_close"), egui::Sense::click());
+            draw_icon(&p, Icon::Close, close_rect.center(), 10.5, if close_resp.hovered() { ERROR } else { ON_SURF_VAR });
+            if close_resp.clicked() {
+                app.show_reference = false;
+                return;
+            }
+
+            // Image viewport (tap to pick color)
+            let img_pad = 5.0;
+            let body = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + img_pad, hdr_rect.bottom() + 2.0),
+                egui::pos2(rect.right() - img_pad, rect.bottom() - img_pad),
+            );
+            p.rect_filled(body, egui::CornerRadius::same(7), SURF_LOW);
+            paint_checker(&p, body.shrink(1.0), 6.0);
+
+            let tex_id = app.ref_tex.as_ref().map(|t| t.id());
+            let ref_dims = app.ref_rgba.as_ref().map(|(w, h, _)| (*w, *h));
+            let mut picked: Option<Color> = None;
+            if let (Some(tid), Some((rw, rh))) = (tex_id, ref_dims) {
+                let iw = rw.max(1) as f32;
+                let ih = rh.max(1) as f32;
+                let scale = ((body.width() - 2.0) / iw).min((body.height() - 2.0) / ih).max(1e-4);
+                let draw_size = egui::vec2(iw * scale, ih * scale);
+                let draw_rect = egui::Rect::from_center_size(body.center(), draw_size);
+                p.image(tid, draw_rect, uv_rect(), egui::Color32::WHITE);
+
+                let pick_resp = ui.interact(draw_rect, ui.id().with("ref_pick"), egui::Sense::click());
+                if pick_resp.clicked() {
+                    if let Some(pos) = pick_resp.interact_pointer_pos() {
+                        let u = ((pos.x - draw_rect.left()) / draw_rect.width().max(1.0)).clamp(0.0, 0.9999);
+                        let v = ((pos.y - draw_rect.top()) / draw_rect.height().max(1.0)).clamp(0.0, 0.9999);
+                        if let Some((tw, th, pixels)) = app.ref_rgba.as_ref() {
+                            let px = (u * *tw as f32) as usize;
+                            let py = (v * *th as f32) as usize;
+                            let idx = (py * (*tw as usize) + px) * 4;
+                            if idx + 3 < pixels.len() {
+                                let col = Color::new(pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3]);
+                                if col.a > 0 {
+                                    picked = Some(col);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(col) = picked {
+                app.set_primary_from_pick(col);
+                let hex = col.to_hex();
+                app.notify(format!("Ref picked {hex}"));
+            }
+        });
+}
+
 fn toast(ctx: &egui::Context, app: &App) {
     if app.status.is_empty() || app.time - app.status_time > 3.6 {
         return;
@@ -1940,7 +2085,20 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Comic Frame Divider", "Create manga and comic panel layouts", Dialog::Panels);
     menu_item(ui, app, "Material Library", "Screentones, speed lines, crosshatch and bubbles", Dialog::Materials);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
-    menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer", Dialog::Import);
+    menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer or reference", Dialog::Import);
+    if list_action(
+        ui,
+        if app.show_reference { "Hide Reference Window" } else { "Show Reference Window" },
+        "Floating overview & color-sampling window",
+        true,
+    )
+    .clicked()
+    {
+        app.toggle_reference();
+        app.close_dialog();
+        return;
+    }
+    ui.add_space(4.0);
     menu_item(ui, app, "Settings", "Gestures, input, canvas and storage", Dialog::Settings);
     menu_item(ui, app, "Help and Gestures", "Touch controls and tips", Dialog::Help);
     ui.add_space(4.0);
@@ -2923,16 +3081,35 @@ fn import_dialog(ui: &mut egui::Ui, app: &mut App) {
             hint_text(ui, "No PNG or JPEG images found.");
         });
     } else {
-        let names: Vec<String> = app.import_files.iter().map(|f| truncate(&f.name, 40)).collect();
-        let mut chosen: Option<usize> = None;
+        let names: Vec<String> = app.import_files.iter().map(|f| truncate(&f.name, 26)).collect();
+        let mut chosen_layer: Option<usize> = None;
+        let mut chosen_ref: Option<usize> = None;
         for (i, name) in names.iter().enumerate() {
-            if list_action(ui, name, "Tap to import as a fitted layer", true).clicked() {
-                chosen = Some(i);
-            }
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let text_w = (ui.available_width() - 134.0).max(60.0);
+                    ui.add_sized(
+                        egui::vec2(text_w, 28.0),
+                        egui::Label::new(egui::RichText::new(name).size(12.5).color(ON_SURF)).truncate(),
+                    );
+                    if m3_small_button(ui, "Layer", BtnKind::Tonal, true).clicked() {
+                        chosen_layer = Some(i);
+                    }
+                    if m3_small_button(ui, "Ref", BtnKind::Outlined, true).clicked() {
+                        chosen_ref = Some(i);
+                    }
+                });
+            });
             ui.add_space(4.0);
         }
-        if let Some(i) = chosen {
+        if let Some(i) = chosen_layer {
             app.import_as_layer(i);
+            if app.dialog == Dialog::None {
+                return;
+            }
+        }
+        if let Some(i) = chosen_ref {
+            app.load_reference_from_import(i);
             if app.dialog == Dialog::None {
                 return;
             }
@@ -3413,6 +3590,18 @@ fn materials_dialog(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
+    section_label(ui, "Appearance");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for mode in [ThemeMode::Dark, ThemeMode::Oled] {
+            if chip(ui, mode.label(), app.settings_theme == mode, true).clicked() {
+                app.settings_theme = mode;
+                app.save_user_settings();
+            }
+        }
+    });
+    ui.add_space(8.0);
+
     section_label(ui, "Touch and input");
     setting_toggle(ui, "Multi-touch gestures", "Two-finger pinch zoom, twist rotate and pan", &mut app.settings_multi_touch);
     ui.add_space(5.0);

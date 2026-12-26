@@ -45,6 +45,7 @@ fn suspend_and_save(state: &mut App) {
     }
     state.stroke.cancel(&mut state.canvas);
     state.touch.reset();
+    state.save_user_settings();
     if state.settings_autosave {
         state.save_now(false);
     }
