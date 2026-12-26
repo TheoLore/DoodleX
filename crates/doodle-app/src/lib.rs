@@ -1,5 +1,5 @@
-mod gl;
 mod input;
+mod render;
 mod state;
 mod ui;
 
@@ -16,22 +16,15 @@ use android_activity::{
 use state::App;
 
 struct Gfx {
-    renderer: gl::Renderer,
-    egl: gl::GlCtx,
+    renderer: Box<dyn render::Renderer>,
     window: NativeWindow,
 }
 
 impl Gfx {
     fn new(window: NativeWindow) -> Result<Self, String> {
         let window_ptr = window.ptr().as_ptr() as *mut c_void;
-        let egl = unsafe { gl::GlCtx::new(window_ptr) }?;
-        let gl = unsafe { glow::Context::from_loader_function(|name| egl.get_proc(name)) };
-        let renderer = gl::Renderer::new(gl)?;
-        Ok(Self {
-            renderer,
-            egl,
-            window,
-        })
+        let renderer = render::create_renderer(window_ptr)?;
+        Ok(Self { renderer, window })
     }
 }
 
@@ -85,11 +78,11 @@ fn render_frame(
     egui_ctx: &egui::Context,
     state: &mut App,
     now: f64,
-) {
+) -> Result<(), String> {
     let width = gfx.window.width();
     let height = gfx.window.height();
     if width <= 0 || height <= 0 {
-        return;
+        return Ok(());
     }
     let screen_px = [width as f32, height as f32];
     state.set_screen(width as u32, height as u32);
@@ -121,7 +114,7 @@ fn render_frame(
     let primitives = egui_ctx.tessellate(output.shapes, ppp);
 
     let ct = state.transform();
-    let params = gl::PaintParams {
+    let params = render::PaintParams {
         canvas_w: state.canvas.width,
         canvas_h: state.canvas.height,
         vp_center_px: [ct.vp_center[0] * ppp, ct.vp_center[1] * ppp],
@@ -138,8 +131,8 @@ fn render_frame(
         ppp,
         &primitives,
         &output.textures_delta,
-    );
-    gfx.egl.swap_buffers();
+    )?;
+    gfx.renderer.present()
 }
 
 #[no_mangle]
@@ -227,7 +220,7 @@ pub fn android_main(app: AndroidApp) {
             if let Some(window) = app.native_window() {
                 match Gfx::new(window) {
                     Ok(g) => {
-                        log::info!("EGL/GLES initialized");
+                        log::info!("Graphics initialized");
                         gfx = Some(g);
                     }
                     Err(e) => {
@@ -242,8 +235,28 @@ pub fn android_main(app: AndroidApp) {
         process_input(&app, &mut state, now);
 
         if resumed {
-            if let Some(g) = gfx.as_mut() {
-                render_frame(g, &egui_ctx, &mut state, now);
+            let err = if let Some(g) = gfx.as_mut() {
+                render_frame(g, &egui_ctx, &mut state, now).err()
+            } else {
+                None
+            };
+            if let Some(e) = err {
+                log::error!("Renderer error ({e}); falling back to GLES3");
+                gfx = None;
+                if let Some(window) = app.native_window() {
+                    match render::gl::GlBackend::new(window.ptr().as_ptr() as *mut c_void) {
+                        Ok(renderer) => {
+                            log::info!("GLES3 fallback initialized");
+                            gfx = Some(Gfx {
+                                renderer: Box::new(renderer),
+                                window,
+                            });
+                        }
+                        Err(gl_err) => {
+                            log::error!("GLES3 fallback failed: {gl_err}");
+                        }
+                    }
+                }
             }
         }
     }

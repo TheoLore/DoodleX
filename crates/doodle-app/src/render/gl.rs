@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 
+use super::{BackendCapabilities, BackendKind, PaintParams, Renderer};
+
 use glow::HasContext;
 use khronos_egl as egl;
 
@@ -66,7 +68,7 @@ void main() {
 }
 "#;
 
-pub struct GlCtx {
+struct GlCtx {
     egl: egl::DynamicInstance<egl::EGL1_4>,
     display: egl::Display,
     surface: egl::Surface,
@@ -74,7 +76,7 @@ pub struct GlCtx {
 }
 
 impl GlCtx {
-    pub unsafe fn new(window_ptr: *mut c_void) -> Result<Self, String> {
+    unsafe fn new(window_ptr: *mut c_void) -> Result<Self, String> {
         let egl = egl::DynamicInstance::<egl::EGL1_4>::load_required_from_filename("libEGL.so")
             .map_err(|e| format!("EGL dlopen: {e:?}"))?;
         let display = egl
@@ -148,11 +150,11 @@ impl GlCtx {
         })
     }
 
-    pub fn swap_buffers(&self) {
+    fn swap_buffers(&self) {
         let _ = self.egl.swap_buffers(self.display, self.surface);
     }
 
-    pub fn get_proc(&self, name: &str) -> *const c_void {
+    fn get_proc(&self, name: &str) -> *const c_void {
         match self.egl.get_proc_address(name) {
             Some(f) => f as *const c_void,
             None => std::ptr::null(),
@@ -229,17 +231,9 @@ struct EguiProgram {
     u_tex: Option<glow::UniformLocation>,
 }
 
-pub struct PaintParams {
-    pub canvas_w: u32,
-    pub canvas_h: u32,
-    pub vp_center_px: [f32; 2],
-    pub offset_px: [f32; 2],
-    pub fit_px: f32,
-    pub zoom: f32,
-    pub rotation: f32,
-}
-
-pub struct Renderer {
+pub struct GlBackend {
+    egl: GlCtx,
+    caps: BackendCapabilities,
     gl: glow::Context,
     canvas_prog: CanvasProgram,
     egui_prog: EguiProgram,
@@ -254,8 +248,10 @@ pub struct Renderer {
     canvas_upload: Vec<u8>,
 }
 
-impl Renderer {
-    pub fn new(gl: glow::Context) -> Result<Self, String> {
+impl GlBackend {
+    pub fn new(window_ptr: *mut c_void) -> Result<Self, String> {
+        let egl = unsafe { GlCtx::new(window_ptr) }?;
+        let gl = unsafe { glow::Context::from_loader_function(|name| egl.get_proc(name)) };
         unsafe {
             let cprog = make_program(&gl, CANVAS_VS, CANVAS_FS)?;
             let canvas_prog = CanvasProgram {
@@ -304,6 +300,17 @@ impl Renderer {
             gl.vertex_attrib_pointer_f32(2, 4, glow::UNSIGNED_BYTE, true, 20, 16);
             gl.bind_vertex_array(None);
 
+            let max_texture_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) as u32;
+            let renderer_str = gl.get_parameter_string(glow::RENDERER);
+            let caps = BackendCapabilities {
+                kind: BackendKind::Gles3,
+                max_texture_size,
+                device_name: if renderer_str.is_empty() {
+                    "GLES3".to_string()
+                } else {
+                    renderer_str
+                },
+            };
             let canvas_tex = gl
                 .create_texture()
                 .map_err(|e| format!("canvas texture: {e}"))?;
@@ -331,6 +338,8 @@ impl Renderer {
             gl.bind_texture(glow::TEXTURE_2D, None);
 
             Ok(Self {
+                egl,
+                caps,
                 gl,
                 canvas_prog,
                 egui_prog,
@@ -645,7 +654,7 @@ impl Renderer {
         self.gl.disable(glow::SCISSOR_TEST);
     }
 
-    pub fn render(
+    fn render_inner(
         &mut self,
         canvas: &mut doodle_core::canvas::Canvas,
         params: &PaintParams,
@@ -664,5 +673,33 @@ impl Renderer {
             self.draw_egui(screen_px, ppp, primitives);
             self.free_egui_textures(&textures_delta.free);
         }
+    }
+}
+
+impl Renderer for GlBackend {
+    fn kind(&self) -> BackendKind {
+        BackendKind::Gles3
+    }
+
+    fn capabilities(&self) -> &BackendCapabilities {
+        &self.caps
+    }
+
+    fn render(
+        &mut self,
+        canvas: &mut doodle_core::canvas::Canvas,
+        params: &PaintParams,
+        screen_px: [f32; 2],
+        ppp: f32,
+        primitives: &[egui::ClippedPrimitive],
+        textures_delta: &egui::TexturesDelta,
+    ) -> Result<(), String> {
+        self.render_inner(canvas, params, screen_px, ppp, primitives, textures_delta);
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), String> {
+        self.egl.swap_buffers();
+        Ok(())
     }
 }
