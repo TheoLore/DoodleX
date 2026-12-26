@@ -1805,7 +1805,8 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                 for ch in " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".chars() {
-                    if m3_small_button(ui, if ch == ' ' { "Sp" } else { &ch.to_string() }, BtnKind::Tonal, app.rename_buf.len() < 48).clicked() {
+                    let label = if ch == ' ' { "Sp".to_string() } else { ch.to_string() };
+                    if m3_small_button(ui, &label, BtnKind::Tonal, app.rename_buf.len() < 48).clicked() {
                         app.rename_buf.push(ch);
                     }
                 }
