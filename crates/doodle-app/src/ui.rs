@@ -1502,9 +1502,13 @@ fn central_overlay(ctx: &egui::Context, app: &App) {
                         Tool::ShapeEllipse => {
                             let r = egui::Rect::from_two_pos(pa, pb);
                             if app.shape_filled {
-                                p.ellipse_filled(r, egui::Color32::from_rgba_unmultiplied(255, 217, 138, 70));
+                                p.add(egui::Shape::ellipse_filled(
+                                    r.center(),
+                                    r.size() * 0.5,
+                                    egui::Color32::from_rgba_unmultiplied(255, 217, 138, 70),
+                                ));
                             }
-                            p.ellipse_stroke(r, stroke);
+                            p.add(egui::Shape::ellipse_stroke(r.center(), r.size() * 0.5, stroke));
                         }
                         _ => {}
                     }
@@ -2541,10 +2545,10 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
             let preview_x0 = rect.right() - 34.0;
             let stroke_col = if selected { ON_PRIMARY_CONT } else { PRIMARY };
             let sw = match kind {
-                BrushKind::Pen | BrushKind::Ink | BrushKind::Calligraphy | BrushKind::Pixel => 2.0,
-                BrushKind::Marker | BrushKind::Brush | BrushKind::Airbrush | BrushKind::Watercolor | BrushKind::Neon => 5.0,
-                BrushKind::Chalk | BrushKind::Charcoal | BrushKind::Pastel => 4.0,
-                _ => 3.0,
+                BrushKind::Pen | BrushKind::Ink | BrushKind::Calligraphy | BrushKind::Pixel => 2.0_f32,
+                BrushKind::Marker | BrushKind::Brush | BrushKind::Airbrush | BrushKind::Watercolor | BrushKind::Neon => 5.0_f32,
+                BrushKind::Chalk | BrushKind::Charcoal | BrushKind::Pastel => 4.0_f32,
+                _ => 3.0_f32,
             };
             let a = egui::pos2(preview_x0, rect.center().y + 4.0);
             let m = egui::pos2(preview_x0 + 14.0, rect.center().y - 4.0);
