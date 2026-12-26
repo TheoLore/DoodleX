@@ -12,6 +12,7 @@ pub mod filter;
 pub mod history;
 pub mod layer;
 pub mod ops;
+pub mod playback;
 pub mod project;
 pub mod ruler;
 pub mod selection;
@@ -30,6 +31,7 @@ pub use comic::{
 };
 pub use history::{History, HistoryEntry};
 pub use layer::Layer;
+pub use playback::{PlaybackFrame, PlaybackRecorder};
 pub use ruler::{Ruler, RulerKind};
 pub use selection::{Selection, SelectionMode};
 pub use settings::{load_settings, save_settings, ThemeMode, UserSettings};

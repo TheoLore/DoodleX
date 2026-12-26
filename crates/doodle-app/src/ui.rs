@@ -1912,6 +1912,7 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::Transform => ("Transform", "Scale, rotate, flip and offset live"),
         Dialog::Panels => ("Comic Panels", "Generate panel frames and gutters"),
         Dialog::Materials => ("Material Library", "Halftones, speed lines and bubbles"),
+        Dialog::Playback => ("Drawing Playback", "Replay your session step by step"),
         Dialog::Settings => ("Settings", "Gestures, input, canvas and storage"),
         Dialog::Help => ("Help", "Gestures and quick tips"),
         Dialog::None => ("", ""),
@@ -2021,6 +2022,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::Transform => transform_dialog(ui, app),
         Dialog::Panels => panels_dialog(ui, app),
         Dialog::Materials => materials_dialog(ui, app),
+        Dialog::Playback => playback_dialog(ui, app),
         Dialog::Settings => settings_dialog(ui, app),
         Dialog::Help => help_dialog(ui, app),
         Dialog::None => {}
@@ -2084,6 +2086,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Transform Layer", "Scale, rotate, flip and move with live preview", Dialog::Transform);
     menu_item(ui, app, "Comic Frame Divider", "Create manga and comic panel layouts", Dialog::Panels);
     menu_item(ui, app, "Material Library", "Screentones, speed lines, crosshatch and bubbles", Dialog::Materials);
+    menu_item(ui, app, "Drawing Playback", "Replay your current artwork session", Dialog::Playback);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
     menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer or reference", Dialog::Import);
     if list_action(
@@ -3587,6 +3590,96 @@ fn materials_dialog(ui: &mut egui::Ui, app: &mut App) {
             app.close_dialog();
         }
     });
+}
+
+fn playback_dialog(ui: &mut egui::Ui, app: &mut App) {
+    let total = app.playback.len();
+    if app.playback_playing && total > 1 {
+        let interval = (0.42 / app.playback_speed.clamp(0.5, 8.0)) as f64;
+        if app.time - app.playback_last_tick >= interval {
+            app.playback_last_tick = app.time;
+            if app.playback_index + 1 < total {
+                app.playback_index += 1;
+            } else {
+                app.playback_playing = false;
+            }
+        }
+        ui.ctx().request_repaint();
+    }
+
+    let ctx = ui.ctx().clone();
+    app.ensure_playback_tex(&ctx);
+
+    card(ui, |ui| {
+        let box_h = 220.0;
+        let (frame_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), box_h), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(frame_rect, egui::CornerRadius::same(10), SURF_LOW);
+        paint_checker(p, frame_rect.shrink(1.0), 8.0);
+        if let (Some(tex), Some(frame)) = (app.playback_tex.as_ref(), app.playback.get(app.playback_index)) {
+            let iw = frame.width.max(1) as f32;
+            let ih = frame.height.max(1) as f32;
+            let scale = ((frame_rect.width() - 8.0) / iw)
+                .min((frame_rect.height() - 8.0) / ih)
+                .max(1e-4);
+            let draw_rect = egui::Rect::from_center_size(frame_rect.center(), egui::vec2(iw * scale, ih * scale));
+            p.image(tex.id(), draw_rect, uv_rect(), egui::Color32::WHITE);
+        } else {
+            p.text(
+                frame_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Draw something to record playback",
+                egui::FontId::proportional(12.0),
+                ON_SURF_VAR,
+            );
+        }
+    });
+
+    ui.add_space(6.0);
+    if total > 1 {
+        let mut pos = app.playback_index as f32;
+        if m3_slider(ui, "Timeline", &mut pos, 0.0, (total - 1) as f32, ValFmt::Int, "") {
+            app.playback_index = (pos.round() as usize).min(total - 1);
+            app.playback_playing = false;
+        }
+    }
+    hint_text(
+        ui,
+        &format!(
+            "Frame {} of {}  /  {:.1} KB in memory",
+            if total == 0 { 0 } else { app.playback_index + 1 },
+            total,
+            app.playback.bytes() as f32 / 1024.0
+        ),
+    );
+    ui.add_space(6.0);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        let play_label = if app.playback_playing { "Pause" } else { "Play" };
+        if m3_small_button(ui, play_label, BtnKind::Filled, total > 1).clicked() {
+            if !app.playback_playing && app.playback_index + 1 >= total {
+                app.playback_index = 0;
+            }
+            app.playback_playing = !app.playback_playing;
+            app.playback_last_tick = app.time;
+        }
+        if m3_small_button(ui, "Restart", BtnKind::Tonal, total > 0).clicked() {
+            app.playback_index = 0;
+            app.playback_playing = total > 1;
+            app.playback_last_tick = app.time;
+        }
+        for sp in [1.0_f32, 2.0, 4.0] {
+            if chip(ui, &format!("{sp:.0}x"), (app.playback_speed - sp).abs() < 0.1, true).clicked() {
+                app.playback_speed = sp;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    if m3_button_sized(ui, "Done", BtnKind::Outlined, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
+        app.close_dialog();
+    }
 }
 
 fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {

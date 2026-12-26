@@ -11,6 +11,7 @@ use doodle_core::comic::{self, FrameOptions, MaterialOptions};
 use doodle_core::filter::{apply_filter, FilterKind, FilterParams};
 use doodle_core::history::{History, HistoryEntry};
 use doodle_core::ops::{self, Clipboard};
+use doodle_core::playback::PlaybackRecorder;
 use doodle_core::project::{
     delete_project, duplicate_project, export_jpeg, export_png, fit_center_rgba, import_image_file,
     list_projects, load_project, make_thumbnail, new_project_id, project_exists, rename_project,
@@ -316,6 +317,7 @@ pub enum Dialog {
     Transform,
     Panels,
     Materials,
+    Playback,
     Settings,
     Help,
 }
@@ -489,6 +491,13 @@ pub struct App {
     pub ref_dirty: bool,
     pub ref_rgba: Option<(u32, u32, Vec<u8>)>,
     pub ref_tex: Option<egui::TextureHandle>,
+    pub playback: PlaybackRecorder,
+    pub playback_index: usize,
+    pub playback_playing: bool,
+    pub playback_speed: f32,
+    pub playback_last_tick: f64,
+    pub playback_tex: Option<egui::TextureHandle>,
+    pub playback_tex_idx: Option<usize>,
     pub fullscreen: bool,
     pub shape_filled: bool,
     pub text_buf: String,
@@ -799,6 +808,10 @@ impl App {
         let mut fill_opts = FillOptions::default();
         fill_opts.tolerance = 24;
 
+        let mut playback = PlaybackRecorder::default();
+        let mut canvas = canvas;
+        playback.record_canvas(&mut canvas, "Start");
+
         Self {
             canvas,
             history: History::new(),
@@ -884,6 +897,13 @@ impl App {
             ref_dirty: true,
             ref_rgba: None,
             ref_tex: None,
+            playback,
+            playback_index: 0,
+            playback_playing: false,
+            playback_speed: 2.0,
+            playback_last_tick: 0.0,
+            playback_tex: None,
+            playback_tex_idx: None,
             fullscreen: false,
             shape_filled: false,
             text_buf: String::from("DoodleX"),
@@ -918,6 +938,36 @@ impl App {
         self.layer_thumbs.clear();
         if !self.ref_use_image {
             self.ref_dirty = true;
+        }
+        if !self.canvas.edit_active() && self.dialog != Dialog::Filters && self.dialog != Dialog::Transform {
+            self.playback.record_canvas(&mut self.canvas, "Edit");
+            self.playback_tex_idx = None;
+        }
+    }
+
+    pub fn ensure_playback_tex(&mut self, ctx: &egui::Context) {
+        let len = self.playback.len();
+        if len == 0 {
+            self.playback_tex = None;
+            self.playback_tex_idx = None;
+            return;
+        }
+        let idx = self.playback_index.min(len - 1);
+        self.playback_index = idx;
+        if self.playback_tex_idx == Some(idx) && self.playback_tex.is_some() {
+            return;
+        }
+        if let Some(frame) = self.playback.get(idx) {
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [frame.width as usize, frame.height as usize],
+                &frame.pixels,
+            );
+            self.playback_tex = Some(ctx.load_texture(
+                "doodle_playback_frame",
+                img,
+                egui::TextureOptions::LINEAR,
+            ));
+            self.playback_tex_idx = Some(idx);
         }
     }
 
@@ -1004,6 +1054,12 @@ impl App {
         self.ruler.center_on(self.canvas.width, self.canvas.height);
         self.ruler_anchor = None;
         self.text_pos = (self.canvas.width as f32 * 0.5, self.canvas.height as f32 * 0.5);
+        self.playback.clear();
+        self.playback.record_canvas(&mut self.canvas, "Start");
+        self.playback_index = 0;
+        self.playback_playing = false;
+        self.playback_tex = None;
+        self.playback_tex_idx = None;
         self.dirty = false;
         self.touch.reset();
     }
@@ -1711,6 +1767,13 @@ impl App {
                 self.transform_params = TransformParams::default();
                 self.transform_dirty = false;
             }
+            Dialog::Playback => {
+                self.playback.record_canvas(&mut self.canvas, "Current");
+                self.playback_index = self.playback.len().saturating_sub(1);
+                self.playback_playing = false;
+                self.playback_last_tick = self.time;
+                self.playback_tex_idx = None;
+            }
             _ => {}
         }
     }
@@ -1725,6 +1788,9 @@ impl App {
         }
         if self.dialog == Dialog::Settings {
             self.save_user_settings();
+        }
+        if self.dialog == Dialog::Playback {
+            self.playback_playing = false;
         }
         self.confirm_delete = None;
         self.dialog = Dialog::None;

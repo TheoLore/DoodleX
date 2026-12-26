@@ -1,31 +1,37 @@
 # DoodleX
 
-Full-featured native Rust drawing app for Android (ibisPaint X-class), built with custom EGL/GLES3 rendering, `glow`, `egui`, and a platform-independent pure-Rust paint engine. No WebView, no Java/Kotlin app code.
+Full-featured native Rust drawing app for Android (ibisPaint X-class), built with native **Vulkan** + automatic **EGL/GLES3** fallback behind a common `Renderer` trait, `ash`, `glow`, `egui`, and a platform-independent pure-Rust paint engine. No WebView, no Java/Kotlin app code.
 
 ## Features
 
-- Original Material 3 dark studio UI: compact top bar, 9 tool groups, contextual action strip, dual size/opacity sliders, overlapping primary/secondary color chips, and modal dialogs.
-- 16 pressure-sensitive brushes: pen, pencil, marker, paint brush, airbrush, ink, calligraphy, chalk, charcoal, pastel, watercolor, neon, pixel, eraser, smudge, blur; per-brush parameter memory, pressure dynamics, stabilizer, grain, and symmetry (vertical, horizontal, both, radial).
-- Tools: bucket fill (contiguous/global, tolerance, all-layer sampling, alpha lock), linear/radial gradient, eyedropper, move tool for layers and selections, rectangle/lasso selection, magic wand, select all, invert, fill, copy/cut/paste, and delete selection.
-- Color dialog with HSV square, hue and alpha sliders, primary/secondary targets, recent colors, and a preset palette.
+- Original Material 3 studio UI (Dark & OLED Black themes, persistent settings): compact top bar with Ruler & Fullscreen toggles, 10 tool groups, contextual action strip, dual size/opacity sliders, overlapping primary/secondary color chips, and modal dialogs.
+- 16 pressure-sensitive brushes: pen, pencil, marker, paint brush, airbrush, ink, calligraphy, chalk, charcoal, pastel, watercolor, neon, pixel, eraser, smudge, blur; brush search, recently used brushes, stroke previews, per-brush parameter memory, pressure dynamics, stabilizer, grain, and symmetry (vertical, horizontal, both, radial).
+- Drawing rulers with exact mathematical snapping: Straight, Parallel, Circle, and Ellipse guides with live canvas overlays, angle/radius/center controls, and quick presets.
+- Tools: bucket fill (contiguous/global, tolerance, all-layer sampling, alpha lock), linear/radial gradient, eyedropper, move tool, **Layer Transform** dialog (premultiplied bilinear scale, rotate, offset, flip H/V with live preview), **Shape tools** (line, rectangle, ellipse with outline/filled & live preview), **Vector Text tool** (pure-Rust anti-aliased ASCII stroke font, multi-line, alignment, weight, rotation, on-screen keypad, live canvas preview, new-layer option), rectangle/lasso selection, magic wand with boolean modes (Replace/Add/Subtract/Intersect), select all, invert, fill, copy/cut/paste, and delete selection.
+- **Comic Frame Divider**: 7 panel layouts (2 Side, 2 Stack, 3 Tier, 4-Koma, 2x2, Hero + 2, 2x3) with adjustable margin, gutter, border width, primary border color, and optional gutter fill.
+- **Procedural Material Library**: Halftone, Tone Lines, Crosshatch, Checker, Speed Lines, Speech Bubble, and Burst Bubble (respecting selection & primary color).
+- **Floating Reference Window**: draggable, resizable live canvas overview or imported reference image with tap-to-sample color picking.
+- **Drawing Playback**: memory-bounded session timelapse recorder with Play/Pause, Restart, 1x/2x/4x speed, and timeline scrubbing.
+- Color dialog with HSV square, RGB/hue/alpha sliders, hex input, primary/secondary targets, recent colors, and an editable preset palette.
 - 17 filters across five categories with live preview: brightness/contrast, hue/saturation, vibrance, temperature, invert, grayscale, sepia, blur, sharpen, emboss, edge detect, posterize, threshold, vignette, noise, pixelate, chromatic shift.
 - Layer stack with thumbnails, opacity, 18 blend modes, visibility, alpha lock, clipping masks, flip horizontal/vertical, duplicate, reorder, merge down, merge visible, clear, and delete.
-- Canvas operations: resize, rotate 90, flip horizontal/vertical, trim transparent edges, presets, custom size, and five background styles (white, paper, blueprint, dark, transparent).
-- Multi-project gallery with thumbnails and paging, save/delete project, PNG/JPEG export, and image import as a fitted new layer.
-- Undo/redo history, autosave on pause/destroy and before project/filter transitions, and view pan/zoom/rotation with two-finger gestures.
+- Canvas operations: resize, rotate 90, flip horizontal/vertical, trim transparent edges, presets, custom size, grid overlay, and five background styles (white, paper, blueprint, dark, transparent).
+- Multi-project gallery with thumbnails, paging, rename, duplicate, delete, sorting (Recent/Oldest/Name/Size), PNG/JPEG export, and image import as a fitted new layer or floating reference.
+- Undo/redo history (plus configurable 2-finger tap undo & 3-finger tap redo), atomic project saves with orphaned layer cleanup, autosave on pause/destroy and before project/filter transitions, persistent `settings.json`, fullscreen canvas mode, and view pan/zoom/rotation with two-finger gestures.
 
 ## Controls
 
-- One finger on canvas: draw or use the selected tool; drag with Move to reposition the active layer or selection.
+- One finger on canvas: draw or use the selected tool; drag with Move to reposition the active layer or selection; tap with Text to place text.
 - Two fingers on canvas: pan, pinch zoom, and twist to rotate; a second finger cancels the current stroke and starts transforming.
-- Top bar: Home/Gallery, Undo, Redo, project summary/menu, Layers with count badge, and More menu.
+- Quick taps: two-finger tap to undo, three-finger tap to redo (configurable in Settings).
+- Top bar: Home/Gallery, Undo, Redo, project summary/menu, Rulers, Fullscreen, Layers with count badge, and More menu.
 - Bottom dock: tool groups, contextual chips/actions, quick sliders, brush tuning, and primary/secondary color chips.
-- Hardware back closes a dialog, else resets the view.
+- Hardware back closes a dialog, exits fullscreen, or resets the view.
 
 ## Project layout
 
-- `crates/doodle-core/` - platform-independent engine: canvas tiles, layers, blending, brushes, tools, selections, filters, ops, history, project/import/export. Includes host unit tests.
-- `crates/doodle-app/` - Android entrypoint (`android_main`), EGL/GLES3 + glow renderer, egui UI, state/actions, touch/key input.
+- `crates/doodle-core/` - platform-independent engine: canvas tiles, layers, blending, brushes, rulers, shapes, text rasterizer, affine transform, comic panels & materials, tools, selections, filters, ops, history, persistent settings, and atomic project/import/export IO. Includes host unit tests.
+- `crates/doodle-app/` - Android entrypoint (`android_main`), Vulkan (`ash` + hand-written SPIR-V) + EGL/GLES3 (`glow`) renderers behind a common `Renderer` trait, egui UI, floating reference window, state/actions, and touch/key input.
 - `android/` - NativeActivity manifest and resources/icons.
 - `.github/workflows/android.yml` - runs core tests, cross-compiles `doodle-app` for arm64-v8a/armeabi-v7a/x86_64 with `cargo-ndk`, packages/signs the APK, and updates the rolling `latest` prerelease.
 
