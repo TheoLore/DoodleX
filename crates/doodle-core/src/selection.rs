@@ -34,6 +34,14 @@ impl RectI {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionMode {
+    Replace,
+    Add,
+    Subtract,
+    Intersect,
+}
+
 /// A selection mask (coverage 0..=255 per pixel) plus an outline for the overlay.
 #[derive(Clone, Debug)]
 pub struct Selection {
@@ -242,6 +250,40 @@ impl Selection {
             self.mask[(y * self.width + x) as usize]
         }
     }
+
+    /// Combine this selection with `other` using a boolean mode.
+    /// Returns `None` when the resulting mask is empty.
+    pub fn combine(&self, other: &Selection, mode: SelectionMode) -> Option<Self> {
+        if self.width != other.width || self.height != other.height {
+            return None;
+        }
+        let mask: Vec<u8> = match mode {
+            SelectionMode::Replace => other.mask.to_vec(),
+            SelectionMode::Add => self
+                .mask
+                .iter()
+                .zip(other.mask.iter())
+                .map(|(a, b)| (*a).max(*b))
+                .collect(),
+            SelectionMode::Subtract => self
+                .mask
+                .iter()
+                .zip(other.mask.iter())
+                .map(|(a, b)| a.saturating_sub(*b))
+                .collect(),
+            SelectionMode::Intersect => self
+                .mask
+                .iter()
+                .zip(other.mask.iter())
+                .map(|(a, b)| (*a).min(*b))
+                .collect(),
+        };
+        let outline = match mode {
+            SelectionMode::Subtract | SelectionMode::Intersect => self.outline.clone(),
+            SelectionMode::Replace | SelectionMode::Add => other.outline.clone(),
+        };
+        Self::from_mask(self.width, self.height, mask, outline)
+    }
 }
 
 #[cfg(test)]
@@ -281,5 +323,43 @@ mod tests {
             RectI { x0: 15, y0: 16, x1: 35, y1: 36 }
         );
         assert!(s.translated(-50, 0).is_none());
+    }
+
+    #[test]
+    fn combine_replace_add_subtract_intersect() {
+        let a = Selection::rect(100, 100, 10.0, 10.0, 50.0, 50.0).unwrap();
+        let b = Selection::rect(100, 100, 30.0, 30.0, 70.0, 70.0).unwrap();
+
+        let rep = a.combine(&b, SelectionMode::Replace).unwrap();
+        assert_eq!(rep.mask_at(20, 20), 0);
+        assert_eq!(rep.mask_at(40, 40), 255);
+        assert_eq!(rep.mask_at(60, 60), 255);
+
+        let add = a.combine(&b, SelectionMode::Add).unwrap();
+        assert_eq!(add.mask_at(20, 20), 255);
+        assert_eq!(add.mask_at(40, 40), 255);
+        assert_eq!(add.mask_at(60, 60), 255);
+        assert_eq!(add.bounds.unwrap(), RectI { x0: 10, y0: 10, x1: 70, y1: 70 });
+
+        let sub = a.combine(&b, SelectionMode::Subtract).unwrap();
+        assert_eq!(sub.mask_at(20, 20), 255);
+        assert_eq!(sub.mask_at(40, 40), 0);
+        assert_eq!(sub.mask_at(60, 60), 0);
+
+        let inter = a.combine(&b, SelectionMode::Intersect).unwrap();
+        assert_eq!(inter.mask_at(20, 20), 0);
+        assert_eq!(inter.mask_at(40, 40), 255);
+        assert_eq!(inter.mask_at(60, 60), 0);
+        assert_eq!(inter.bounds.unwrap(), RectI { x0: 30, y0: 30, x1: 50, y1: 50 });
+    }
+
+    #[test]
+    fn combine_empty_and_mismatched() {
+        let a = Selection::rect(100, 100, 10.0, 10.0, 30.0, 30.0).unwrap();
+        let b = Selection::rect(100, 100, 50.0, 50.0, 70.0, 70.0).unwrap();
+        assert!(a.combine(&b, SelectionMode::Intersect).is_none());
+        assert!(a.combine(&a.clone(), SelectionMode::Subtract).is_none());
+        let small = Selection::rect(50, 50, 0.0, 0.0, 10.0, 10.0).unwrap();
+        assert!(a.combine(&small, SelectionMode::Add).is_none());
     }
 }

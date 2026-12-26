@@ -2,6 +2,7 @@ use doodle_core::blend::BlendMode;
 use doodle_core::brush::{BrushKind, BrushParams, Symmetry};
 use doodle_core::color::Color;
 use doodle_core::filter::FilterKind;
+use doodle_core::selection::SelectionMode;
 
 use crate::input::TouchMode;
 use crate::state::{
@@ -2091,88 +2092,148 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
         let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
         paint_swatch(ui.painter(), sw_rect, current, OUTLINE, 14);
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(current.to_hex()).size(18.0).strong().color(ON_SURF));
+            ui.label(egui::RichText::new(if app.hex_editing {
+                format!("#{}", app.hex_buf)
+            } else {
+                current.to_hex()
+            }).size(18.0).strong().color(ON_SURF));
             ui.label(egui::RichText::new(format!("RGB {}, {}, {}  A {}", current.r, current.g, current.b, current.a)).size(10.5).color(ON_SURF_VAR));
             ui.label(egui::RichText::new(if app.color_target_secondary { "Editing secondary" } else { "Editing primary" }).size(10.5).color(PRIMARY));
         });
     });
     ui.add_space(8.0);
 
-    let hue = app.color_hsv[0];
-    let mut sat = app.color_hsv[1];
-    let mut val = app.color_hsv[2];
-    let avail = ui.available_width().max(120.0);
-    let sv_w = avail.min(360.0);
-    let (sv_rect, sv_resp) = ui.allocate_exact_size(egui::vec2(sv_w, 170.0), egui::Sense::click_and_drag());
-    let pure = Color::from_hsv(hue, 1.0, 1.0);
-    let mut mesh = egui::epaint::Mesh::default();
-    mesh.colored_vertex(sv_rect.left_top(), egui::Color32::WHITE);
-    mesh.colored_vertex(sv_rect.right_top(), egui::Color32::from_rgb(pure.r, pure.g, pure.b));
-    mesh.colored_vertex(sv_rect.left_bottom(), egui::Color32::from_rgb(0, 0, 0));
-    mesh.colored_vertex(sv_rect.right_bottom(), egui::Color32::from_rgb(0, 0, 0));
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    ui.painter().add(egui::Shape::mesh(mesh));
-    ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
-    if sv_resp.clicked() || sv_resp.dragged() {
-        if let Some(pos) = sv_resp.interact_pointer_pos() {
-            sat = ((pos.x - sv_rect.min.x) / sv_rect.width()).clamp(0.0, 1.0);
-            val = (1.0 - (pos.y - sv_rect.min.y) / sv_rect.height()).clamp(0.0, 1.0);
+    if app.hex_editing {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            if chip(ui, "Done", app.hex_buf.len() == 6 || app.hex_buf.len() == 8, true).clicked() {
+                if let Some(c) = Color::from_hex(&app.hex_buf) {
+                    app.set_color_edit(c);
+                }
+            }
+            if chip(ui, "Cancel", false, true).clicked() {
+                app.hex_editing = false;
+            }
+            if chip(ui, "Clear", false, true).clicked() {
+                app.hex_buf.clear();
+            }
+        });
+        ui.add_space(6.0);
+        let digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'];
+        for row in 0..2 {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                for col in 0..8 {
+                    let ch = digits[row * 8 + col];
+                    if m3_small_button(ui, &ch.to_string(), BtnKind::Tonal, app.hex_buf.len() < 8).clicked() {
+                        app.hex_buf.push(ch);
+                    }
+                }
+            });
+            ui.add_space(3.0);
         }
-    }
-    app.color_hsv[1] = sat;
-    app.color_hsv[2] = val;
-    let marker = egui::pos2(sv_rect.min.x + sat * sv_rect.width(), sv_rect.min.y + (1.0 - val) * sv_rect.height());
-    ui.painter().circle_stroke(marker, 7.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
-    ui.painter().circle_stroke(marker, 8.5, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(180)));
+        hint_text(ui, "Enter 6 hex digits (RRGGBB) or 8 (RRGGBBAA).");
+    } else {
+        let hue = app.color_hue;
+        let (_, sat, val) = current.to_hsv();
+        let avail = ui.available_width().max(120.0);
+        let sv_w = avail.min(360.0);
+        let (sv_rect, sv_resp) = ui.allocate_exact_size(egui::vec2(sv_w, 170.0), egui::Sense::click_and_drag());
+        let pure = Color::from_hsv(hue, 1.0, 1.0);
+        let mut mesh = egui::epaint::Mesh::default();
+        mesh.colored_vertex(sv_rect.left_top(), egui::Color32::WHITE);
+        mesh.colored_vertex(sv_rect.right_top(), egui::Color32::from_rgb(pure.r, pure.g, pure.b));
+        mesh.colored_vertex(sv_rect.left_bottom(), egui::Color32::from_rgb(0, 0, 0));
+        mesh.colored_vertex(sv_rect.right_bottom(), egui::Color32::from_rgb(0, 0, 0));
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        ui.painter().add(egui::Shape::mesh(mesh));
+        ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        if sv_resp.clicked() || sv_resp.dragged() {
+            if let Some(pos) = sv_resp.interact_pointer_pos() {
+                let s = ((pos.x - sv_rect.min.x) / sv_rect.width()).clamp(0.0, 1.0);
+                let v = (1.0 - (pos.y - sv_rect.min.y) / sv_rect.height()).clamp(0.0, 1.0);
+                app.set_color_edit(Color::from_hsv(hue, s, v).with_alpha(current.a));
+            }
+        }
+        let marker = egui::pos2(sv_rect.min.x + sat * sv_rect.width(), sv_rect.min.y + (1.0 - val) * sv_rect.height());
+        ui.painter().circle_stroke(marker, 7.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
+        ui.painter().circle_stroke(marker, 8.5, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(180)));
 
-    ui.add_space(8.0);
-    let bar_w = avail.min(360.0);
-    let (hue_rect, hue_resp) = ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::click_and_drag());
-    let segments = 72;
-    for i in 0..segments {
-        let t0 = i as f32 / segments as f32;
-        let t1 = (i + 1) as f32 / segments as f32;
-        let c = Color::from_hsv(t0 * 360.0, 1.0, 1.0);
-        let r = egui::Rect::from_min_max(
-            egui::pos2(hue_rect.min.x + hue_rect.width() * t0, hue_rect.min.y),
-            egui::pos2(hue_rect.min.x + hue_rect.width() * t1 + 0.5, hue_rect.max.y),
-        );
-        ui.painter().rect_filled(r, 0.0, to_color32(c));
-    }
-    ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
-    if hue_resp.clicked() || hue_resp.dragged() {
-        if let Some(pos) = hue_resp.interact_pointer_pos() {
-            let t = ((pos.x - hue_rect.min.x) / hue_rect.width()).clamp(0.0, 1.0);
-            app.color_hsv[0] = (t * 360.0).clamp(0.0, 359.9);
+        ui.add_space(8.0);
+        let bar_w = avail.min(360.0);
+        let (hue_rect, hue_resp) = ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::click_and_drag());
+        let segments = 72;
+        for i in 0..segments {
+            let t0 = i as f32 / segments as f32;
+            let t1 = (i + 1) as f32 / segments as f32;
+            let c = Color::from_hsv(t0 * 360.0, 1.0, 1.0);
+            let r = egui::Rect::from_min_max(
+                egui::pos2(hue_rect.min.x + hue_rect.width() * t0, hue_rect.min.y),
+                egui::pos2(hue_rect.min.x + hue_rect.width() * t1 + 0.5, hue_rect.max.y),
+            );
+            ui.painter().rect_filled(r, 0.0, to_color32(c));
         }
-    }
-    let hue_x = hue_rect.min.x + (app.color_hsv[0] / 360.0) * hue_rect.width();
-    ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(hue_x, hue_rect.center().y), egui::vec2(5.0, hue_rect.height() + 2.0)), egui::CornerRadius::same(2), egui::Color32::WHITE);
+        ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        if hue_resp.clicked() || hue_resp.dragged() {
+            if let Some(pos) = hue_resp.interact_pointer_pos() {
+                let t = ((pos.x - hue_rect.min.x) / hue_rect.width()).clamp(0.0, 1.0);
+                let h = (t * 360.0).clamp(0.0, 359.9);
+                app.color_hue = h;
+                let s = sat.max(0.05);
+                let v = val.max(0.05);
+                app.set_color_edit(Color::from_hsv(h, s, v).with_alpha(current.a));
+                app.color_hue = h;
+            }
+        }
+        let hue_x = hue_rect.min.x + (hue / 360.0) * hue_rect.width();
+        ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(hue_x, hue_rect.center().y), egui::vec2(5.0, hue_rect.height() + 2.0)), egui::CornerRadius::same(2), egui::Color32::WHITE);
 
-    ui.add_space(8.0);
-    let base = Color::from_hsv(app.color_hsv[0], app.color_hsv[1], app.color_hsv[2]);
-    let (alpha_rect, alpha_resp) = ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::click_and_drag());
-    paint_checker(ui.painter(), alpha_rect, 6.0);
-    for i in 0..segments {
-        let t0 = i as f32 / segments as f32;
-        let t1 = (i + 1) as f32 / segments as f32;
-        let a = (((t0 + t1) * 0.5) * 255.0).round() as u8;
-        let c = egui::Color32::from_rgba_unmultiplied(base.r, base.g, base.b, a);
-        let r = egui::Rect::from_min_max(
-            egui::pos2(alpha_rect.min.x + alpha_rect.width() * t0, alpha_rect.min.y),
-            egui::pos2(alpha_rect.min.x + alpha_rect.width() * t1 + 0.5, alpha_rect.max.y),
-        );
-        ui.painter().rect_filled(r, 0.0, c);
-    }
-    ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
-    if alpha_resp.clicked() || alpha_resp.dragged() {
-        if let Some(pos) = alpha_resp.interact_pointer_pos() {
-            app.color_alpha = ((pos.x - alpha_rect.min.x) / alpha_rect.width()).clamp(0.0, 1.0);
+        ui.add_space(8.0);
+        let (alpha_rect, alpha_resp) = ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::click_and_drag());
+        paint_checker(ui.painter(), alpha_rect, 6.0);
+        for i in 0..segments {
+            let t0 = i as f32 / segments as f32;
+            let t1 = (i + 1) as f32 / segments as f32;
+            let a = (((t0 + t1) * 0.5) * 255.0).round() as u8;
+            let c = egui::Color32::from_rgba_unmultiplied(current.r, current.g, current.b, a);
+            let r = egui::Rect::from_min_max(
+                egui::pos2(alpha_rect.min.x + alpha_rect.width() * t0, alpha_rect.min.y),
+                egui::pos2(alpha_rect.min.x + alpha_rect.width() * t1 + 0.5, alpha_rect.max.y),
+            );
+            ui.painter().rect_filled(r, 0.0, c);
+        }
+        ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        if alpha_resp.clicked() || alpha_resp.dragged() {
+            if let Some(pos) = alpha_resp.interact_pointer_pos() {
+                let t = ((pos.x - alpha_rect.min.x) / alpha_rect.width()).clamp(0.0, 1.0);
+                app.color_edit.a = (t * 255.0).round() as u8;
+            }
+        }
+        let ax = alpha_rect.min.x + (current.a as f32 / 255.0) * alpha_rect.width();
+        ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(ax, alpha_rect.center().y), egui::vec2(5.0, alpha_rect.height() + 2.0)), egui::CornerRadius::same(2), egui::Color32::WHITE);
+
+        ui.add_space(6.0);
+        let mut rgb = [current.r as f32, current.g as f32, current.b as f32];
+        let mut alpha = current.a as f32;
+        let mut rgb_changed = false;
+        rgb_changed |= m3_slider(ui, "Red", &mut rgb[0], 0.0, 255.0, ValFmt::Int, "");
+        rgb_changed |= m3_slider(ui, "Green", &mut rgb[1], 0.0, 255.0, ValFmt::Int, "");
+        rgb_changed |= m3_slider(ui, "Blue", &mut rgb[2], 0.0, 255.0, ValFmt::Int, "");
+        rgb_changed |= m3_slider(ui, "Alpha", &mut alpha, 0.0, 255.0, ValFmt::Int, "");
+        if rgb_changed {
+            app.set_color_edit(Color::new(rgb[0].round() as u8, rgb[1].round() as u8, rgb[2].round() as u8, alpha.round() as u8));
+        }
+        ui.add_space(4.0);
+        if chip(ui, "Hex input", false, true).clicked() {
+            app.hex_buf = if current.a == 255 {
+                format!("{:02X}{:02X}{:02X}", current.r, current.g, current.b)
+            } else {
+                format!("{:02X}{:02X}{:02X}{:02X}", current.r, current.g, current.b, current.a)
+            };
+            app.hex_editing = true;
         }
     }
-    let ax = alpha_rect.min.x + app.color_alpha.clamp(0.0, 1.0) * alpha_rect.width();
-    ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(ax, alpha_rect.center().y), egui::vec2(5.0, alpha_rect.height() + 2.0)), egui::CornerRadius::same(2), egui::Color32::WHITE);
 
     ui.add_space(6.0);
     let mut picked: Option<Color> = None;
@@ -2185,25 +2246,41 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
             }
         }
     });
-    section_label(ui, "Palette");
-    let palette: [Color; 24] = [
-        Color::BLACK, Color::WHITE, Color::rgb(116,116,116), Color::rgb(66,44,36),
-        Color::rgb(242,78,66), Color::rgb(255,146,54), Color::rgb(255,215,78), Color::rgb(130,214,90),
-        Color::rgb(56,196,170), Color::rgb(74,190,255), Color::rgb(66,112,255), Color::rgb(146,96,255),
-        Color::rgb(236,112,196), Color::rgb(255,168,196), Color::rgb(255,236,216), Color::rgb(182,146,110),
-        Color::rgb(32,60,84), Color::rgb(22,112,122), Color::rgb(28,84,42), Color::rgb(124,36,32),
-        Color::rgb(48,36,74), Color::rgb(22,22,26), Color::rgb(210,220,230), Color::rgb(254,246,156),
-    ];
+    section_label(ui, &format!("Palette ({})", app.palette.len()));
+    let palette = app.palette.clone();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        for c in palette {
-            if swatch_button(ui, c, egui::vec2(26.0, 26.0), false, OUTLINE_VAR).clicked() {
-                picked = Some(c);
+        for (idx, c) in palette.iter().enumerate() {
+            if swatch_button(ui, *c, egui::vec2(26.0, 26.0), app.palette_sel == Some(idx), if app.palette_sel == Some(idx) { PRIMARY } else { OUTLINE_VAR }).clicked() {
+                app.palette_sel = Some(idx);
+                picked = Some(*c);
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        if m3_small_button(ui, "Save color", BtnKind::Tonal, app.palette.len() < 48).clicked() {
+            app.palette.push(current);
+            app.palette_sel = Some(app.palette.len() - 1);
+        }
+        if let Some(idx) = app.palette_sel {
+            if m3_small_button(ui, "Delete", BtnKind::Danger, true).clicked() {
+                app.palette.remove(idx);
+                app.palette_sel = None;
+            }
+            if m3_small_button(ui, "<", BtnKind::Outlined, idx > 0).clicked() {
+                app.palette.swap(idx, idx - 1);
+                app.palette_sel = Some(idx - 1);
+            }
+            if m3_small_button(ui, ">", BtnKind::Outlined, idx + 1 < app.palette.len()).clicked() {
+                app.palette.swap(idx, idx + 1);
+                app.palette_sel = Some(idx + 1);
             }
         }
     });
     if let Some(c) = picked {
         app.set_color_edit(c);
+        app.palette_sel = palette.iter().position(|x| *x == c);
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -2496,6 +2573,22 @@ fn selection_dialog(ui: &mut egui::Ui, app: &mut App) {
         hint_text(ui, &clip_info);
     });
     ui.add_space(8.0);
+    section_label(ui, "Selection mode");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (mode, label) in [
+            (SelectionMode::Replace, "Replace"),
+            (SelectionMode::Add, "Add"),
+            (SelectionMode::Subtract, "Subtract"),
+            (SelectionMode::Intersect, "Intersect"),
+        ] {
+            if chip(ui, label, app.selection_mode == mode, true).clicked() {
+                app.selection_mode = mode;
+            }
+        }
+    });
+    hint_text(ui, "Choose a mode, then use Rect, Lasso or Magic Wand to refine the selection.");
+    ui.add_space(6.0);
     section_label(ui, "Selection");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);

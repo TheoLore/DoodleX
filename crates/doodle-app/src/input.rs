@@ -385,7 +385,7 @@ impl App {
                                 cur[0],
                                 cur[1],
                             );
-                            self.canvas.selection = sel;
+                            self.apply_selection(sel);
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
@@ -401,7 +401,7 @@ impl App {
                                 }
                             }
                             let sel = Selection::lasso(self.canvas.width, self.canvas.height, &points);
-                            self.canvas.selection = sel;
+                            self.apply_selection(sel);
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
@@ -559,7 +559,7 @@ impl App {
                         let contiguous = self.fill_opts.contiguous;
                         let sample_all = self.fill_opts.sample_all_layers;
                         let sel = tools::magic_wand(&mut self.canvas, x, y, tol, contiguous, sample_all);
-                        self.canvas.selection = sel;
+                        self.apply_selection(sel);
                     }
                 }
                 _ => {}

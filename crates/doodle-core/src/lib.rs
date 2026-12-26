@@ -21,4 +21,4 @@ pub use canvas::{Canvas, CanvasSnapshot, TileDiff};
 pub use color::Color;
 pub use history::{History, HistoryEntry};
 pub use layer::Layer;
-pub use selection::Selection;
+pub use selection::{Selection, SelectionMode};

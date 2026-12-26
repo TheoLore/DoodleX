@@ -14,7 +14,7 @@ use doodle_core::project::{
     delete_project, export_jpeg, export_png, fit_center_rgba, import_image_file, list_projects,
     load_project, new_project_id, project_exists, save_project, ProjectInfo,
 };
-use doodle_core::selection::Selection;
+use doodle_core::selection::{Selection, SelectionMode};
 use doodle_core::tools::{self, FillOptions};
 
 use crate::input::TouchState;
@@ -396,6 +396,7 @@ pub struct App {
     pub move_base: Option<CanvasSnapshot>,
     pub move_sel_base: Option<Selection>,
     pub move_delta: (i32, i32),
+    pub selection_mode: SelectionMode,
 
     pub screen_px: (u32, u32),
     pub screen_pt: [f32; 2],
@@ -426,8 +427,12 @@ pub struct App {
     pub filter_dirty: bool,
 
     pub color_target_secondary: bool,
-    pub color_hsv: [f32; 3],
-    pub color_alpha: f32,
+    pub color_edit: Color,
+    pub color_hue: f32,
+    pub palette: Vec<Color>,
+    pub hex_buf: String,
+    pub hex_editing: bool,
+    pub palette_sel: Option<usize>,
 
     pub egui_events: Vec<egui::Event>,
     pub touch: TouchState,
@@ -473,7 +478,6 @@ impl App {
         let secondary = Color::WHITE;
         let brush = BrushKind::Pen;
         let brush_params = BrushParams::for_kind(brush);
-        let (h, s, v) = primary.to_hsv();
         let (canvas_w, canvas_h) = (canvas.width, canvas.height);
         let mut fill_opts = FillOptions::default();
         fill_opts.tolerance = 24;
@@ -504,6 +508,7 @@ impl App {
             move_base: None,
             move_sel_base: None,
             move_delta: (0, 0),
+            selection_mode: SelectionMode::Replace,
             screen_px: (1, 1),
             screen_pt: [420.0, 747.0],
             ppp: 1.0,
@@ -530,8 +535,12 @@ impl App {
             filter_action: None,
             filter_dirty: false,
             color_target_secondary: false,
-            color_hsv: [h, s, v],
-            color_alpha: 1.0,
+            color_edit: primary,
+            color_hue: 0.0,
+            palette: default_palette(),
+            hex_buf: String::new(),
+            hex_editing: false,
+            palette_sel: None,
             egui_events: Vec::new(),
             touch: TouchState::default(),
         }
@@ -1115,6 +1124,17 @@ impl App {
         self.notify("Pasted - drag to position");
     }
 
+    pub fn apply_selection(&mut self, sel: Option<Selection>) {
+        match (self.canvas.selection.take(), sel) {
+            (Some(prev), Some(next)) => {
+                self.canvas.selection = prev.combine(&next, self.selection_mode);
+            }
+            (_, next) => {
+                self.canvas.selection = next;
+            }
+        }
+    }
+
     pub fn clear_selection(&mut self) {
         self.canvas.selection = None;
         self.notify("Deselected");
@@ -1206,9 +1226,7 @@ impl App {
         self.primary = color;
         self.add_recent(color);
         if self.dialog == Dialog::Color && !self.color_target_secondary {
-            let (h, s, v) = color.to_hsv();
-            self.color_hsv = [h, s, v];
-            self.color_alpha = color.a as f32 / 255.0;
+            self.set_color_edit(color);
         }
     }
 
@@ -1218,26 +1236,27 @@ impl App {
     }
 
     pub fn sync_color_from_target(&mut self) {
-        let c = if self.color_target_secondary {
+        self.color_edit = if self.color_target_secondary {
             self.secondary
         } else {
             self.primary
         };
-        let (h, s, v) = c.to_hsv();
-        self.color_hsv = [h, s, v];
-        self.color_alpha = c.a as f32 / 255.0;
+        self.hex_editing = false;
+        self.palette_sel = None;
     }
 
     pub fn color_result(&self) -> Color {
-        let base = Color::from_hsv(self.color_hsv[0], self.color_hsv[1], self.color_hsv[2]);
-        let a = (self.color_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Color::new(base.r, base.g, base.b, a)
+        self.color_edit
     }
 
     pub fn set_color_edit(&mut self, c: Color) {
+        self.color_edit = c;
         let (h, s, v) = c.to_hsv();
-        self.color_hsv = [h, s, v];
-        self.color_alpha = c.a as f32 / 255.0;
+        if s > 0.01 && v > 0.01 {
+            self.color_hue = h;
+        }
+        self.hex_editing = false;
+        self.palette_sel = None;
     }
 
     pub fn accept_color(&mut self) {
@@ -1540,6 +1559,35 @@ pub fn blank_canvas_with_bg(w: u32, h: u32, bg: CanvasBg) -> Canvas {
     }
     c.mark_all_dirty();
     c
+}
+
+fn default_palette() -> Vec<Color> {
+    vec![
+        Color::BLACK,
+        Color::WHITE,
+        Color::rgb(116, 116, 116),
+        Color::rgb(66, 44, 36),
+        Color::rgb(242, 78, 66),
+        Color::rgb(255, 146, 54),
+        Color::rgb(255, 215, 78),
+        Color::rgb(130, 214, 90),
+        Color::rgb(56, 196, 170),
+        Color::rgb(74, 190, 255),
+        Color::rgb(66, 112, 255),
+        Color::rgb(146, 96, 255),
+        Color::rgb(236, 112, 196),
+        Color::rgb(255, 168, 196),
+        Color::rgb(255, 236, 216),
+        Color::rgb(182, 146, 110),
+        Color::rgb(32, 60, 84),
+        Color::rgb(22, 112, 122),
+        Color::rgb(28, 84, 42),
+        Color::rgb(124, 36, 32),
+        Color::rgb(48, 36, 74),
+        Color::rgb(22, 22, 26),
+        Color::rgb(210, 220, 230),
+        Color::rgb(254, 246, 156),
+    ]
 }
 
 fn default_recent() -> Vec<Color> {
