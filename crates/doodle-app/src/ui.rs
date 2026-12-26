@@ -1805,7 +1805,6 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             .num_columns(2)
             .spacing(egui::vec2(8.0, 8.0))
             .show(ui, |ui| {
-                let mut col = 0usize;
                 for idx in start..end {
                     let ctx = ui.ctx().clone();
                     app.ensure_gallery_thumb(&ctx, idx);
@@ -1873,7 +1872,6 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                     if let Some(a) = card_action {
                         action = Some(a);
                     }
-                    col += 1;
                 }
             });
         match action {
@@ -2264,7 +2262,6 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
             if resp.clicked() {
                 picked = Some(*kind);
             }
-            col += 1;
         }
     });
     if let Some(kind) = picked {

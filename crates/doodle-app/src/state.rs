@@ -474,6 +474,7 @@ impl App {
         let brush = BrushKind::Pen;
         let brush_params = BrushParams::for_kind(brush);
         let (h, s, v) = primary.to_hsv();
+        let (canvas_w, canvas_h) = (canvas.width, canvas.height);
         let mut fill_opts = FillOptions::default();
         fill_opts.tolerance = 24;
 
@@ -513,8 +514,8 @@ impl App {
             new_w: 1080,
             new_h: 1920,
             new_bg: CanvasBg::White,
-            resize_w: canvas.width,
-            resize_h: canvas.height,
+            resize_w: canvas_w,
+            resize_h: canvas_h,
             layer_thumbs: HashMap::new(),
             layer_edit_before: None,
             import_files: Vec::new(),
