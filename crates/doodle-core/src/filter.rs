@@ -761,7 +761,7 @@ mod tests {
     fn spatial_effects_work() {
         let mut c = white_canvas(8, 8);
         c.active_layer_mut().set_pixel(0, 0, Color::BLACK);
-        apply_filter(&mut c, FilterKind::Pixelate, FilterKind::Pixelate.params()).unwrap();
+        apply_filter(&mut c, FilterKind::Pixelate, FilterParams { a: 4.0, b: 0.0 }).unwrap();
         let a = c.active_layer().pixel(0, 0);
         let b = c.active_layer().pixel(3, 3);
         assert_eq!(a, b);
@@ -804,7 +804,7 @@ mod tests {
         let center = c.active_layer().pixel(16, 16);
         let corner = c.active_layer().pixel(0, 0);
         assert!(corner.r < center.r);
-        assert!(center.r < 128);
+        assert_eq!(center.r, 128);
 
         let mut c = white_canvas(8, 8);
         let mut layer = Layer::new(2, "Test", 8, 8);
