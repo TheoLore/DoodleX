@@ -452,7 +452,7 @@ impl Renderer {
                 }
             }
             let existing = self.ui_textures.get(id).copied();
-            if let (Some(pos), Some(&tex)) = (image_delta.pos, existing) {
+            if let (Some(pos), Some(tex)) = (image_delta.pos, existing) {
                 self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 self.gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
                 self.gl.tex_sub_image_2d(

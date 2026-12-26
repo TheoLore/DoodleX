@@ -288,10 +288,9 @@ fn context_ui(ui: &mut egui::Ui, app: &mut App) {
             {
                 app.rebuild_stroke_runtime();
             }
-            if ui
-                .checkbox(&mut app.brush_params.grain, "Grain")
-                .changed()
-            {
+            let mut grain_on = app.brush_params.grain > 0.0;
+            if ui.checkbox(&mut grain_on, "Grain").changed() {
+                app.brush_params.grain = if grain_on { 0.6 } else { 0.0 };
                 app.rebuild_stroke_runtime();
             }
         });
