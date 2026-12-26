@@ -17,6 +17,7 @@ use doodle_core::project::{
 };
 use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
+use doodle_core::text::{self, TextOptions};
 use doodle_core::tools::{self, FillOptions};
 
 use crate::input::TouchState;
@@ -60,6 +61,7 @@ pub enum Tool {
     ShapeLine,
     ShapeRect,
     ShapeEllipse,
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +124,7 @@ impl ToolGroup {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 26] = [
+    pub const ALL: [Tool; 27] = [
         Tool::Pen,
         Tool::Pencil,
         Tool::Marker,
@@ -149,6 +151,7 @@ impl Tool {
         Tool::ShapeLine,
         Tool::ShapeRect,
         Tool::ShapeEllipse,
+        Tool::Text,
     ];
 
     pub fn label(self) -> &'static str {
@@ -179,6 +182,7 @@ impl Tool {
             Tool::ShapeLine => "Line",
             Tool::ShapeRect => "Rectangle",
             Tool::ShapeEllipse => "Ellipse",
+            Tool::Text => "Text",
         }
     }
 
@@ -205,7 +209,7 @@ impl Tool {
             Tool::Eyedropper => ToolGroup::Picker,
             Tool::Move => ToolGroup::Move,
             Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand => ToolGroup::Select,
-            Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse => ToolGroup::Shape,
+            Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse | Tool::Text => ToolGroup::Shape,
         }
     }
 
@@ -305,6 +309,7 @@ pub enum Dialog {
     Import,
     Selection,
     Ruler,
+    Text,
     Settings,
     Help,
 }
@@ -471,6 +476,11 @@ pub struct App {
     pub settings_three_finger_redo: bool,
     pub fullscreen: bool,
     pub shape_filled: bool,
+    pub text_buf: String,
+    pub text_opts: TextOptions,
+    pub text_pos: (f32, f32),
+    pub text_new_layer: bool,
+    pub text_upper: bool,
 
     pub egui_events: Vec<egui::Event>,
     pub touch: TouchState,
@@ -513,6 +523,37 @@ impl App {
         } else {
             (x, y)
         }
+    }
+
+    pub fn stamp_text(&mut self) {
+        let trimmed = self.text_buf.trim();
+        if trimmed.is_empty() {
+            self.notify("Enter some text first");
+            return;
+        }
+        let content = self.text_buf.clone();
+        let mut opts = self.text_opts;
+        opts.color = self.primary;
+        let (cx, cy) = self.text_pos;
+        if self.text_new_layer {
+            let short: String = trimmed.lines().next().unwrap_or("Text").chars().take(18).collect();
+            let layer_name = format!("Text: {short}");
+            self.structural(|canvas| {
+                canvas.add_layer_above();
+                canvas.active_layer_mut().name = layer_name;
+                let _ = text::render_text(canvas, &content, cx, cy, &opts);
+            });
+            self.notify("Text added on new layer");
+        } else {
+            let diff = text::render_text(&mut self.canvas, &content, cx, cy, &opts);
+            if diff.is_some() {
+                self.push_tiles(diff);
+                self.notify("Text stamped");
+            } else {
+                self.notify("Text fell outside canvas or selection");
+            }
+        }
+        self.close_dialog();
     }
 
     pub fn new_from_paths(
@@ -636,6 +677,11 @@ impl App {
             settings_three_finger_redo: true,
             fullscreen: false,
             shape_filled: false,
+            text_buf: String::from("DoodleX"),
+            text_opts: TextOptions::default(),
+            text_pos: (canvas_w as f32 * 0.5, canvas_h as f32 * 0.5),
+            text_new_layer: true,
+            text_upper: false,
             egui_events: Vec::new(),
             touch: TouchState::default(),
         }
@@ -734,6 +780,7 @@ impl App {
         self.resize_h = self.canvas.height;
         self.ruler.center_on(self.canvas.width, self.canvas.height);
         self.ruler_anchor = None;
+        self.text_pos = (self.canvas.width as f32 * 0.5, self.canvas.height as f32 * 0.5);
         self.dirty = false;
         self.touch.reset();
     }

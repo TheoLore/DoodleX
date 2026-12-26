@@ -15,6 +15,7 @@ pub mod project;
 pub mod ruler;
 pub mod selection;
 pub mod shape;
+pub mod text;
 pub mod tools;
 
 pub use blend::BlendMode;
@@ -26,3 +27,4 @@ pub use layer::Layer;
 pub use ruler::{Ruler, RulerKind};
 pub use selection::{Selection, SelectionMode};
 pub use shape::{draw_shape, ShapeKind};
+pub use text::{layout_text_segments, render_text, TextAlign, TextOptions};

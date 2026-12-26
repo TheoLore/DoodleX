@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -321,6 +322,20 @@ pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64)
     save_project_named(root, id, canvas, updated_at, &name)
 }
 
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "invalid target filename".to_string())?;
+    let tmp = path.with_file_name(format!("{file_name}.tmp"));
+    fs::write(&tmp, bytes).map_err(|e| err_str("write temp file", e))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err_str("rename temp file", e));
+    }
+    Ok(())
+}
+
 /// Save a project with an explicit display name.
 pub fn save_project_named(
     root: &Path,
@@ -333,10 +348,12 @@ pub fn save_project_named(
     fs::create_dir_all(&dir).map_err(|e| err_str("create project dir", e))?;
     canvas.recomposite_all();
     let mut metas = Vec::with_capacity(canvas.layers.len());
+    let mut keep_files = HashSet::with_capacity(canvas.layers.len());
     for layer in &canvas.layers {
+        let fname = layer_file(layer.id);
         let bytes = encode_png(&layer.pixels, canvas.width, canvas.height)?;
-        fs::write(dir.join(layer_file(layer.id)), bytes)
-            .map_err(|e| err_str("write layer png", e))?;
+        write_atomic(&dir.join(&fname), &bytes)?;
+        keep_files.insert(fname);
         metas.push(LayerMeta {
             id: layer.id,
             name: layer.name.clone(),
@@ -348,11 +365,10 @@ pub fn save_project_named(
         });
     }
     let composite_bytes = encode_png(&canvas.composite, canvas.width, canvas.height)?;
-    fs::write(dir.join(COMPOSITE_FILE), composite_bytes)
-        .map_err(|e| err_str("write composite png", e))?;
+    write_atomic(&dir.join(COMPOSITE_FILE), &composite_bytes)?;
     let thumb = make_thumbnail(&canvas.composite, canvas.width, canvas.height, 256);
     let thumb_bytes = encode_png(&thumb.pixels, thumb.width, thumb.height)?;
-    fs::write(dir.join(THUMB_FILE), thumb_bytes).map_err(|e| err_str("write thumb", e))?;
+    write_atomic(&dir.join(THUMB_FILE), &thumb_bytes)?;
     let meta = ProjectMeta {
         version: PROJECT_VERSION,
         width: canvas.width,
@@ -364,9 +380,17 @@ pub fn save_project_named(
         name: clean_project_name(name, id),
     };
     let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
-    let tmp = dir.join("project.json.tmp");
-    fs::write(&tmp, json).map_err(|e| err_str("write meta", e))?;
-    fs::rename(&tmp, dir.join(META_FILE)).map_err(|e| err_str("rename meta", e))?;
+    write_atomic(&dir.join(META_FILE), json.as_bytes())?;
+    // Remove orphaned layer PNGs from previously deleted layers.
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if let Some(fname) = entry.file_name().to_str() {
+                if fname.starts_with("layer_") && fname.ends_with(".png") && !keep_files.contains(fname) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     Ok(())
 }
 

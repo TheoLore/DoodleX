@@ -701,6 +701,10 @@ impl App {
                         current: c,
                     };
                 }
+                Tool::Text => {
+                    self.text_pos = (c[0], c[1]);
+                    self.open_dialog(Dialog::Text);
+                }
                 _ => {}
             }
         }

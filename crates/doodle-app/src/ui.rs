@@ -5,6 +5,7 @@ use doodle_core::filter::FilterKind;
 use doodle_core::project::ProjectSort;
 use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
+use doodle_core::text::{layout_text_segments, TextAlign};
 
 use crate::input::TouchMode;
 use crate::state::{
@@ -1245,15 +1246,25 @@ fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
                             }
                         }
                         ToolGroup::Shape => {
-                            for tool in [Tool::ShapeLine, Tool::ShapeRect, Tool::ShapeEllipse] {
+                            for tool in [Tool::ShapeLine, Tool::ShapeRect, Tool::ShapeEllipse, Tool::Text] {
                                 if chip(ui, tool.label(), app.tool == tool, true).clicked() {
                                     app.select_tool(tool);
+                                    if tool == Tool::Text {
+                                        app.open_dialog(Dialog::Text);
+                                    }
                                 }
                             }
-                            if chip(ui, if app.shape_filled { "Filled" } else { "Outline" }, app.shape_filled, true).clicked() {
-                                app.shape_filled = !app.shape_filled;
+                            if app.tool != Tool::Text {
+                                if chip(ui, if app.shape_filled { "Filled" } else { "Outline" }, app.shape_filled, true).clicked() {
+                                    app.shape_filled = !app.shape_filled;
+                                }
+                                context_hint(ui, "Drag to draw");
+                            } else {
+                                if chip(ui, "Edit Text", app.dialog == Dialog::Text, true).clicked() {
+                                    app.open_dialog(Dialog::Text);
+                                }
+                                context_hint(ui, "Tap canvas to place");
                             }
-                            context_hint(ui, "Drag to draw");
                         }
                     }
                 });
@@ -1619,6 +1630,28 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                 p.line_segment([egui::pos2(pc.x, pc.y - 11.0), egui::pos2(pc.x, pc.y + 11.0)], egui::Stroke::new(1.2_f32, ruler_soft));
             }
 
+            if (app.dialog == Dialog::Text || app.tool == Tool::Text) && !app.text_buf.trim().is_empty() {
+                let mut opts = app.text_opts;
+                opts.color = app.primary;
+                let (segs, bw, bh) = layout_text_segments(&app.text_buf, &opts);
+                let (cx, cy) = app.text_pos;
+                let rad = opts.rotation_deg.to_radians();
+                let (sin, cos) = rad.sin_cos();
+                let preview_col = to_color32(app.primary);
+                for (a, b) in segs {
+                    let wa = (cx + a.0 * cos - a.1 * sin, cy + a.0 * sin + a.1 * cos);
+                    let wb = (cx + b.0 * cos - b.1 * sin, cy + b.0 * sin + b.1 * cos);
+                    draw_canvas_segment(&p, &t, wa, wb, preview_col, (opts.size * opts.weight * t.fit_scale * t.zoom).max(1.2));
+                }
+                let hx = bw * 0.5 + 8.0;
+                let hy = bh * 0.5 + 8.0;
+                let corners = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+                    .into_iter()
+                    .map(|(lx, ly)| (cx + lx * cos - ly * sin, cy + lx * sin + ly * cos))
+                    .collect::<Vec<_>>();
+                draw_canvas_path(&p, &t, &corners, true, PREVIEW, 1.2);
+            }
+
             let mut top_left_y = clip.top() + 10.0;
             if matches!(app.tool, Tool::Move) && app.move_delta != (0, 0) {
                 let text = format!("Move {}, {}", app.move_delta.0, app.move_delta.1);
@@ -1725,6 +1758,7 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::Import => ("Import", "Add an image as a new layer"),
         Dialog::Selection => ("Selection and Clipboard", "Fill, move, copy and paste"),
         Dialog::Ruler => ("Drawing Rulers", "Snap strokes to lines, circles and ellipses"),
+        Dialog::Text => ("Text Tool", "Stamp anti-aliased vector text onto canvas"),
         Dialog::Settings => ("Settings", "Gestures, input, canvas and storage"),
         Dialog::Help => ("Help", "Gestures and quick tips"),
         Dialog::None => ("", ""),
@@ -1830,6 +1864,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::Import => import_dialog(ui, app),
         Dialog::Selection => selection_dialog(ui, app),
         Dialog::Ruler => ruler_dialog(ui, app),
+        Dialog::Text => text_dialog(ui, app),
         Dialog::Settings => settings_dialog(ui, app),
         Dialog::Help => help_dialog(ui, app),
         Dialog::None => {}
@@ -1889,6 +1924,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     menu_item(ui, app, "Canvas and View", "Resize, rotate, trim, zoom and rotation", Dialog::CanvasSetup);
     menu_item(ui, app, "Filters", "Live preview effects for the active layer", Dialog::Filters);
     menu_item(ui, app, "Drawing Rulers", "Straight, parallel, circle and ellipse guides", Dialog::Ruler);
+    menu_item(ui, app, "Text Tool", "Add multi-line rotated text to a layer", Dialog::Text);
     menu_item(ui, app, "Selection and Clipboard", "Select, copy, cut, paste and fill", Dialog::Selection);
     menu_item(ui, app, "Import Image", "Add a PNG or JPEG as a new layer", Dialog::Import);
     menu_item(ui, app, "Settings", "Gestures, input, canvas and storage", Dialog::Settings);
@@ -3090,6 +3126,98 @@ fn ruler_dialog(ui: &mut egui::Ui, app: &mut App) {
     if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
         app.close_dialog();
     }
+}
+
+fn text_dialog(ui: &mut egui::Ui, app: &mut App) {
+    let cw = app.canvas.width as f32;
+    let ch = app.canvas.height as f32;
+
+    card(ui, |ui| {
+        section_label(ui, "Text content");
+        ui.add(
+            egui::TextEdit::multiline(&mut app.text_buf)
+                .desired_rows(2)
+                .desired_width(ui.available_width())
+                .hint_text("Type text here or use keypad below"),
+        );
+        ui.add_space(4.0);
+        let rows: [&str; 4] = if app.text_upper {
+            ["1234567890", "QWERTYUIOP", "ASDFGHJKL!", "ZXCVBNM.?,"]
+        } else {
+            ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm.?,"]
+        };
+        for row in rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.5;
+                let kw = ((ui.available_width() - 9.0 * 2.5) / 10.0).clamp(20.0, 34.0);
+                for ch_key in row.chars() {
+                    let lbl = ch_key.to_string();
+                    if m3_button_sized(ui, &lbl, BtnKind::Tonal, true, egui::vec2(kw, 28.0), 11.0).clicked()
+                        && app.text_buf.chars().count() < 120
+                    {
+                        app.text_buf.push(ch_key);
+                    }
+                }
+            });
+            ui.add_space(2.0);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            if chip(ui, if app.text_upper { "ABC" } else { "abc" }, app.text_upper, true).clicked() {
+                app.text_upper = !app.text_upper;
+            }
+            if m3_small_button(ui, "Space", BtnKind::Outlined, true).clicked() && app.text_buf.chars().count() < 120 {
+                app.text_buf.push(' ');
+            }
+            if m3_small_button(ui, "Line", BtnKind::Outlined, true).clicked() && app.text_buf.chars().count() < 120 {
+                app.text_buf.push('\n');
+            }
+            if m3_small_button(ui, "Del", BtnKind::Outlined, !app.text_buf.is_empty()).clicked() {
+                app.text_buf.pop();
+            }
+            if m3_small_button(ui, "Clear", BtnKind::Outlined, !app.text_buf.is_empty()).clicked() {
+                app.text_buf.clear();
+            }
+        });
+    });
+
+    ui.add_space(6.0);
+    card(ui, |ui| {
+        section_label(ui, "Typography and placement");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            for align in TextAlign::ALL {
+                if chip(ui, align.label(), app.text_opts.align == align, true).clicked() {
+                    app.text_opts.align = align;
+                }
+            }
+            let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 6);
+        });
+        m3_slider(ui, "Size", &mut app.text_opts.size, 12.0, 240.0, ValFmt::Int, " px");
+        let mut weight_pct = app.text_opts.weight * 100.0;
+        if m3_slider(ui, "Weight", &mut weight_pct, 3.0, 24.0, ValFmt::Decimal, "%") {
+            app.text_opts.weight = weight_pct / 100.0;
+        }
+        m3_slider(ui, "Rotation", &mut app.text_opts.rotation_deg, -180.0, 180.0, ValFmt::Int, " deg");
+        m3_slider(ui, "Opacity", &mut app.text_opts.opacity, 0.05, 1.0, ValFmt::Percent, "");
+        m3_slider(ui, "Position X", &mut app.text_pos.0, 0.0, cw, ValFmt::Int, " px");
+        m3_slider(ui, "Position Y", &mut app.text_pos.1, 0.0, ch, ValFmt::Int, " px");
+    });
+
+    ui.add_space(6.0);
+    setting_toggle(ui, "New layer", "Create a separate layer for this text", &mut app.text_new_layer);
+    ui.add_space(8.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(ui, "Stamp Text", BtnKind::Filled, !app.text_buf.trim().is_empty(), egui::vec2(half, 38.0), 12.5).clicked() {
+            app.stamp_text();
+        }
+        if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.close_dialog();
+        }
+    });
 }
 
 fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
