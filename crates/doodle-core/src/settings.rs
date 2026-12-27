@@ -43,6 +43,7 @@ pub struct UserSettings {
     pub grid_step: u32,
     pub autosave: bool,
     pub compact_toolbar: bool,
+    pub show_cursor: bool,
 }
 
 impl Default for UserSettings {
@@ -58,6 +59,7 @@ impl Default for UserSettings {
             grid_step: 64,
             autosave: true,
             compact_toolbar: false,
+            show_cursor: true,
         }
     }
 }
@@ -126,6 +128,7 @@ mod tests {
             grid_step: 128,
             autosave: false,
             compact_toolbar: true,
+            show_cursor: false,
         };
         save_settings(&p, &s).expect("save settings");
         let loaded = load_settings(&p);
@@ -143,6 +146,7 @@ mod tests {
         assert!(loaded.grid);
         assert_eq!(loaded.grid_step, 512);
         assert!(loaded.multi_touch);
+        assert!(loaded.show_cursor);
         assert_eq!(loaded.theme, ThemeMode::Dark);
 
         fs::write(&p, "{not json").unwrap();

@@ -322,6 +322,107 @@ pub fn save_project(root: &Path, id: &str, canvas: &mut Canvas, updated_at: u64)
     save_project_named(root, id, canvas, updated_at, &name)
 }
 
+fn staged_dir(root: &Path, id: &str, tag: &str) -> PathBuf {
+    root.join(format!(".{}.{}", id, tag))
+}
+
+fn valid_project_dir(dir: &Path) -> bool {
+    match load_meta(dir) {
+        Ok(meta) => {
+            if meta.width == 0 || meta.height == 0 || meta.layers.is_empty() {
+                return false;
+            }
+            meta.layers
+                .iter()
+                .all(|lm| dir.join(layer_file(lm.id)).is_file())
+        }
+        Err(_) => false,
+    }
+}
+
+/// Finish a save that was interrupted after the project directory was moved aside.
+/// Returns `true` when an interrupted save was committed or rolled back.
+fn repair_project(root: &Path, id: &str) -> Result<bool, String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    let tmp = staged_dir(root, id, "tmp");
+    let bak = staged_dir(root, id, "bak");
+    if valid_project_dir(&dir) {
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&bak);
+        return Ok(false);
+    }
+    if valid_project_dir(&tmp) {
+        if dir.exists() {
+            fs::remove_dir_all(&dir).map_err(|e| err_str("replace invalid project", e))?;
+        }
+        fs::rename(&tmp, &dir).map_err(|e| err_str("commit staged project", e))?;
+        let _ = fs::remove_dir_all(&bak);
+        return Ok(true);
+    }
+    if valid_project_dir(&bak) {
+        if dir.exists() {
+            fs::remove_dir_all(&dir).map_err(|e| err_str("remove partial project", e))?;
+        }
+        fs::rename(&bak, &dir).map_err(|e| err_str("restore project backup", e))?;
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok(true);
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(false)
+}
+
+/// Promote fully written staging directories or roll back to last good backups.
+/// Returns the ids of projects whose interrupted save was recovered.
+pub fn recover_projects(root: &Path) -> Vec<String> {
+    let mut ids = HashSet::new();
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = match entry.file_name().into_string() {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            let Some(rest) = name.strip_prefix('.') else {
+                continue;
+            };
+            let id = rest
+                .strip_suffix(".tmp")
+                .or_else(|| rest.strip_suffix(".bak"));
+            if let Some(id) = id {
+                if valid_id(id) {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    let mut recovered = Vec::new();
+    for id in ids {
+        if matches!(repair_project(root, &id), Ok(true)) {
+            recovered.push(id);
+        }
+    }
+    recovered.sort();
+    recovered
+}
+
+/// Remove leftover staging/backup directories (e.g. from crashed saves).
+pub fn cleanup_stale_artifacts(root: &Path) -> usize {
+    let mut removed = 0;
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = match entry.file_name().into_string() {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            let hidden = name.starts_with('.')
+                && (name.ends_with(".tmp") || name.ends_with(".bak"));
+            if hidden && fs::remove_dir_all(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let file_name = path
         .file_name()
@@ -336,24 +437,20 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Save a project with an explicit display name.
-pub fn save_project_named(
-    root: &Path,
+fn write_project_stage(
+    stage: &Path,
     id: &str,
     canvas: &mut Canvas,
     updated_at: u64,
     name: &str,
 ) -> Result<(), String> {
-    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| err_str("create project dir", e))?;
+    fs::create_dir_all(stage).map_err(|e| err_str("create staging dir", e))?;
     canvas.recomposite_all();
     let mut metas = Vec::with_capacity(canvas.layers.len());
-    let mut keep_files = HashSet::with_capacity(canvas.layers.len());
     for layer in &canvas.layers {
         let fname = layer_file(layer.id);
         let bytes = encode_png(&layer.pixels, canvas.width, canvas.height)?;
-        write_atomic(&dir.join(&fname), &bytes)?;
-        keep_files.insert(fname);
+        fs::write(stage.join(&fname), &bytes).map_err(|e| err_str("write layer", e))?;
         metas.push(LayerMeta {
             id: layer.id,
             name: layer.name.clone(),
@@ -365,10 +462,10 @@ pub fn save_project_named(
         });
     }
     let composite_bytes = encode_png(&canvas.composite, canvas.width, canvas.height)?;
-    write_atomic(&dir.join(COMPOSITE_FILE), &composite_bytes)?;
+    fs::write(stage.join(COMPOSITE_FILE), &composite_bytes).map_err(|e| err_str("write composite", e))?;
     let thumb = make_thumbnail(&canvas.composite, canvas.width, canvas.height, 256);
     let thumb_bytes = encode_png(&thumb.pixels, thumb.width, thumb.height)?;
-    write_atomic(&dir.join(THUMB_FILE), &thumb_bytes)?;
+    fs::write(stage.join(THUMB_FILE), &thumb_bytes).map_err(|e| err_str("write thumbnail", e))?;
     let meta = ProjectMeta {
         version: PROJECT_VERSION,
         width: canvas.width,
@@ -380,17 +477,44 @@ pub fn save_project_named(
         name: clean_project_name(name, id),
     };
     let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
-    write_atomic(&dir.join(META_FILE), json.as_bytes())?;
-    // Remove orphaned layer PNGs from previously deleted layers.
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            if let Some(fname) = entry.file_name().to_str() {
-                if fname.starts_with("layer_") && fname.ends_with(".png") && !keep_files.contains(fname) {
-                    let _ = fs::remove_file(entry.path());
-                }
-            }
+    fs::write(stage.join(META_FILE), json.as_bytes()).map_err(|e| err_str("write meta", e))?;
+    Ok(())
+}
+
+/// Save a project with an explicit display name using a staged directory swap so
+/// an interrupted save can never leave mismatched layers and metadata.
+pub fn save_project_named(
+    root: &Path,
+    id: &str,
+    canvas: &mut Canvas,
+    updated_at: u64,
+    name: &str,
+) -> Result<(), String> {
+    let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
+    fs::create_dir_all(root).map_err(|e| err_str("create projects dir", e))?;
+    let stage = staged_dir(root, id, "tmp");
+    let backup = staged_dir(root, id, "bak");
+    let _ = fs::remove_dir_all(&stage);
+    if let Err(e) = write_project_stage(&stage, id, canvas, updated_at, name) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(e);
+    }
+    // `dir` is the committed project, so any leftover backup is stale.
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&backup);
+        if let Err(e) = fs::rename(&dir, &backup) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(err_str("move previous project aside", e));
         }
     }
+    if let Err(e) = fs::rename(&stage, &dir) {
+        if backup.exists() && !dir.exists() {
+            let _ = fs::rename(&backup, &dir);
+        }
+        let _ = fs::remove_dir_all(&stage);
+        return Err(err_str("commit project", e));
+    }
+    let _ = fs::remove_dir_all(&backup);
     Ok(())
 }
 
@@ -399,8 +523,9 @@ pub fn load_meta(dir: &Path) -> Result<ProjectMeta, String> {
     serde_json::from_str(&text).map_err(|e| err_str("parse meta", e))
 }
 
-/// Load a saved project into a fresh canvas.
+/// Load a saved project into a fresh canvas, recovering an interrupted save if needed.
 pub fn load_project(root: &Path, id: &str) -> Result<Canvas, String> {
+    let _ = repair_project(root, id);
     let dir = project_dir(root, id).ok_or_else(|| "invalid project id".to_string())?;
     let meta = load_meta(&dir)?;
     if meta.width == 0 || meta.height == 0 {
@@ -450,6 +575,7 @@ fn load_thumbnail(dir: &Path) -> Option<Thumbnail> {
 
 /// List all valid projects, newest first.
 pub fn list_projects(root: &Path) -> Vec<ProjectInfo> {
+    let _ = recover_projects(root);
     let mut out = Vec::new();
     let rd = match fs::read_dir(root) {
         Ok(rd) => rd,
@@ -500,9 +626,7 @@ pub fn rename_project(root: &Path, id: &str, name: &str) -> Result<(), String> {
     let mut meta = load_meta(&dir)?;
     meta.name = clean_project_name(name, id);
     let json = serde_json::to_string_pretty(&meta).map_err(|e| err_str("serialize meta", e))?;
-    let tmp = dir.join("project.json.tmp");
-    fs::write(&tmp, json).map_err(|e| err_str("write meta", e))?;
-    fs::rename(&tmp, dir.join(META_FILE)).map_err(|e| err_str("rename meta", e))?;
+    write_atomic(&dir.join(META_FILE), json.as_bytes())?;
     Ok(())
 }
 
@@ -557,6 +681,96 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
 pub fn flatten(canvas: &mut Canvas) -> Vec<u8> {
     canvas.recomposite_all();
     canvas.composite.clone()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Jpeg,
+}
+
+impl ExportFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Png => "PNG",
+            ExportFormat::Jpeg => "JPEG",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Png => "png",
+            ExportFormat::Jpeg => "jpg",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportOptions {
+    pub format: ExportFormat,
+    pub scale: f32,
+    pub quality: u8,
+    pub background: Color,
+    /// For PNG: keep alpha instead of flattening onto `background`.
+    pub transparent: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            format: ExportFormat::Png,
+            scale: 1.0,
+            quality: 92,
+            background: Color::WHITE,
+            transparent: true,
+        }
+    }
+}
+
+/// Maximum edge length produced by the export pipeline.
+pub const MAX_EXPORT_EDGE: u32 = 8192;
+
+/// Export the flattened canvas with explicit size, format and background options.
+/// Returns the pixel dimensions of the written file.
+pub fn export_canvas(
+    canvas: &mut Canvas,
+    path: &Path,
+    opts: &ExportOptions,
+) -> Result<(u32, u32), String> {
+    ensure_parent(path)?;
+    let pixels = flatten(canvas);
+    let scale = if opts.scale.is_finite() {
+        opts.scale.clamp(0.05, 4.0)
+    } else {
+        1.0
+    };
+    let mut ow = ((canvas.width as f32 * scale).round() as u32).max(1);
+    let mut oh = ((canvas.height as f32 * scale).round() as u32).max(1);
+    if ow > MAX_EXPORT_EDGE || oh > MAX_EXPORT_EDGE {
+        let fit = (MAX_EXPORT_EDGE as f32 / ow as f32).min(MAX_EXPORT_EDGE as f32 / oh as f32);
+        ow = ((ow as f32 * fit).round() as u32).max(1);
+        oh = ((oh as f32 * fit).round() as u32).max(1);
+    }
+    let scaled: Vec<u8>;
+    let out_pixels: &[u8] = if ow == canvas.width && oh == canvas.height {
+        &pixels
+    } else {
+        scaled = resize_rgba(&pixels, canvas.width, canvas.height, ow, oh);
+        &scaled
+    };
+    let bytes = match opts.format {
+        ExportFormat::Png => {
+            if opts.transparent {
+                encode_png(out_pixels, ow, oh)?
+            } else {
+                let flat = flatten_on(out_pixels, opts.background);
+                encode_png(&flat, ow, oh)?
+            }
+        }
+        ExportFormat::Jpeg => encode_jpeg(out_pixels, ow, oh, opts.quality, opts.background)?,
+    };
+    write_atomic(path, &bytes)?;
+    Ok((ow, oh))
 }
 
 /// Export the flattened canvas as PNG.
@@ -768,5 +982,95 @@ mod tests {
         assert_eq!(out[3], 255);
         assert!(out[0] == 255 && out[1] > 120 && out[1] < 135);
         assert_eq!(&out[4..8], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn interrupted_save_commits_staged_project_and_rolls_back_partial() {
+        let tmp = TempDir::new();
+        let root = tmp.0.join("projects");
+        let mut old = Canvas::new(16, 16);
+        old.active_layer_mut().fill(Color::rgb(255, 0, 0));
+        save_project_named(&root, "p_1", &mut old, 100, "Old").unwrap();
+        let dir = root.join("p_1");
+        let bak = root.join(".p_1.bak");
+        let staged = root.join(".p_1.tmp");
+
+        // Crash after moving the committed project aside but with a complete staged save.
+        fs::rename(&dir, &bak).unwrap();
+        let mut new_canvas = Canvas::new(32, 24);
+        new_canvas.active_layer_mut().fill(Color::rgb(0, 0, 255));
+        write_project_stage(&staged, "p_1", &mut new_canvas, 200, "New").unwrap();
+        assert_eq!(recover_projects(&root), vec!["p_1".to_string()]);
+        assert!(!staged.exists() && !bak.exists());
+        let loaded = load_project(&root, "p_1").unwrap();
+        assert_eq!((loaded.width, loaded.height), (32, 24));
+        assert_eq!(loaded.layers[0].pixel(2, 2), Color::rgb(0, 0, 255));
+        assert_eq!(load_meta(&dir).unwrap().name, "New");
+
+        // Crash with only a partial staged directory: roll back to the last good save.
+        fs::rename(&dir, &bak).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join(META_FILE), "{partial").unwrap();
+        assert_eq!(recover_projects(&root), vec!["p_1".to_string()]);
+        assert!(!staged.exists() && !bak.exists());
+        let loaded = load_project(&root, "p_1").unwrap();
+        assert_eq!((loaded.width, loaded.height), (32, 24));
+        assert_eq!(loaded.layers[0].pixel(2, 2), Color::rgb(0, 0, 255));
+
+        // Leftover staging folders are cleaned up on demand.
+        fs::create_dir_all(root.join(".orphan.tmp")).unwrap();
+        fs::create_dir_all(root.join(".other.bak")).unwrap();
+        assert_eq!(cleanup_stale_artifacts(&root), 2);
+        assert!(!root.join(".orphan.tmp").exists());
+    }
+
+    #[test]
+    fn export_options_scale_transparency_and_jpeg_quality() {
+        let tmp = TempDir::new();
+        let mut c = Canvas::new(8, 8);
+        c.active_layer_mut().fill(Color::new(255, 0, 0, 128));
+
+        let png_path = tmp.0.join("scaled.png");
+        let png_opts = ExportOptions {
+            format: ExportFormat::Png,
+            scale: 0.5,
+            transparent: true,
+            ..Default::default()
+        };
+        let dims = export_canvas(&mut c, &png_path, &png_opts).unwrap();
+        assert_eq!(dims, (4, 4));
+        let bytes = fs::read(&png_path).unwrap();
+        let (w, h, px) = decode_image(&bytes).unwrap();
+        assert_eq!((w, h), (4, 4));
+        assert!(px[0] > 230 && px[3] > 120 && px[3] < 136);
+
+        let opaque_path = tmp.0.join("opaque.png");
+        let opaque_opts = ExportOptions {
+            format: ExportFormat::Png,
+            scale: 1.0,
+            transparent: false,
+            background: Color::rgb(0, 0, 255),
+            ..Default::default()
+        };
+        let dims = export_canvas(&mut c, &opaque_path, &opaque_opts).unwrap();
+        assert_eq!(dims, (8, 8));
+        let (_, _, px) = decode_image(&fs::read(&opaque_path).unwrap()).unwrap();
+        assert_eq!(px[3], 255);
+        assert!(px[2] > 100 && px[0] > 100);
+
+        let jpg_path = tmp.0.join("big.jpg");
+        let jpg_opts = ExportOptions {
+            format: ExportFormat::Jpeg,
+            scale: 2.0,
+            quality: 60,
+            background: Color::WHITE,
+            transparent: false,
+        };
+        let dims = export_canvas(&mut c, &jpg_path, &jpg_opts).unwrap();
+        assert_eq!(dims, (16, 16));
+        let bytes = fs::read(&jpg_path).unwrap();
+        assert_eq!(&bytes[0..2], &[0xFF, 0xD8]);
+        let (w, h, _) = decode_image(&bytes).unwrap();
+        assert_eq!((w, h), (16, 16));
     }
 }
