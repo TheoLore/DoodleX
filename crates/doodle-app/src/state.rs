@@ -21,6 +21,7 @@ use doodle_core::project::{
 use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
 use doodle_core::settings::{load_settings, save_settings, ThemeMode, UserSettings};
+use doodle_core::shape::ShapeKind;
 use doodle_core::text::{self, TextOptions};
 use doodle_core::tools::{self, FillOptions};
 use doodle_core::transform::{self, TransformParams};
@@ -66,6 +67,7 @@ pub enum Tool {
     ShapeLine,
     ShapeRect,
     ShapeEllipse,
+    Vector,
     Text,
 }
 
@@ -129,7 +131,7 @@ impl ToolGroup {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 27] = [
+    pub const ALL: [Tool; 28] = [
         Tool::Pen,
         Tool::Pencil,
         Tool::Marker,
@@ -156,6 +158,7 @@ impl Tool {
         Tool::ShapeLine,
         Tool::ShapeRect,
         Tool::ShapeEllipse,
+        Tool::Vector,
         Tool::Text,
     ];
 
@@ -187,6 +190,7 @@ impl Tool {
             Tool::ShapeLine => "Line",
             Tool::ShapeRect => "Rectangle",
             Tool::ShapeEllipse => "Ellipse",
+            Tool::Vector => "Vector",
             Tool::Text => "Text",
         }
     }
@@ -214,7 +218,7 @@ impl Tool {
             Tool::Eyedropper => ToolGroup::Picker,
             Tool::Move => ToolGroup::Move,
             Tool::SelectRect | Tool::SelectLasso | Tool::MagicWand => ToolGroup::Select,
-            Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse | Tool::Text => ToolGroup::Shape,
+            Tool::ShapeLine | Tool::ShapeRect | Tool::ShapeEllipse | Tool::Vector | Tool::Text => ToolGroup::Shape,
         }
     }
 
@@ -509,6 +513,9 @@ pub struct App {
     pub playback_tex_idx: Option<usize>,
     pub fullscreen: bool,
     pub shape_filled: bool,
+    pub vector_kind: ShapeKind,
+    pub vector_selected: Option<u64>,
+    pub vector_orig: Option<CanvasSnapshot>,
     pub text_buf: String,
     pub text_opts: TextOptions,
     pub text_pos: (f32, f32),
@@ -760,6 +767,7 @@ impl App {
             if changed {
                 let after = self.canvas.snapshot();
                 self.history.push(HistoryEntry::Structural { before, after });
+                self.vector_selected = None;
                 self.mark_dirty();
                 self.notify("Transform applied");
             }
@@ -932,6 +940,9 @@ impl App {
             playback_tex_idx: None,
             fullscreen: false,
             shape_filled: false,
+            vector_kind: ShapeKind::Rectangle,
+            vector_selected: None,
+            vector_orig: None,
             text_buf: String::from("DoodleX"),
             text_opts: TextOptions::default(),
             text_pos: (canvas_w as f32 * 0.5, canvas_h as f32 * 0.5),
@@ -1138,6 +1149,8 @@ impl App {
         self.ruler.center_on(self.canvas.width, self.canvas.height);
         self.ruler_anchor = None;
         self.text_pos = (self.canvas.width as f32 * 0.5, self.canvas.height as f32 * 0.5);
+        self.vector_selected = None;
+        self.vector_orig = None;
         self.playback.clear();
         self.playback.record_canvas(&mut self.canvas, "Start");
         self.playback_index = 0;
@@ -1396,6 +1409,7 @@ impl App {
         if self.history.undo(&mut self.canvas) {
             self.mark_dirty();
             self.layer_thumbs.clear();
+            self.vector_selected = None;
             self.notify("Undo");
         }
     }
@@ -1409,6 +1423,7 @@ impl App {
         if self.history.redo(&mut self.canvas) {
             self.mark_dirty();
             self.layer_thumbs.clear();
+            self.vector_selected = None;
             self.notify("Redo");
         }
     }
@@ -1502,6 +1517,71 @@ impl App {
         }
     }
 
+    pub fn vector_duplicate_selected(&mut self) {
+        let Some(id) = self.vector_selected else {
+            self.notify("Select a vector element first");
+            return;
+        };
+        let before = self.canvas.snapshot();
+        if let Some(new_id) = self.canvas.duplicate_vector(id) {
+            let after = self.canvas.snapshot();
+            self.history.push(HistoryEntry::Structural { before, after });
+            self.vector_selected = Some(new_id);
+            self.mark_dirty();
+            self.notify("Vector element duplicated");
+        }
+    }
+
+    pub fn vector_delete_selected(&mut self) {
+        let Some(id) = self.vector_selected else {
+            self.notify("Select a vector element first");
+            return;
+        };
+        let before = self.canvas.snapshot();
+        if self.canvas.remove_vector(id) {
+            let after = self.canvas.snapshot();
+            self.history.push(HistoryEntry::Structural { before, after });
+            self.vector_selected = None;
+            self.mark_dirty();
+            self.notify("Vector element deleted");
+        }
+    }
+
+    pub fn vector_restyle_selected(&mut self) {
+        let Some(id) = self.vector_selected else {
+            self.notify("Select a vector element first");
+            return;
+        };
+        let before = self.canvas.snapshot();
+        if self.canvas.restyle_vector(
+            id,
+            self.primary,
+            self.brush_params.size,
+            self.shape_filled,
+        ) {
+            let after = self.canvas.snapshot();
+            self.history.push(HistoryEntry::Structural { before, after });
+            self.mark_dirty();
+            self.notify("Vector style updated");
+        }
+    }
+
+    pub fn vector_rasterize_active(&mut self) {
+        let idx = self.canvas.active.min(self.canvas.layers.len().saturating_sub(1));
+        if self.canvas.layers[idx].vectors.is_none() {
+            self.notify("Active layer is already raster");
+            return;
+        }
+        let before = self.canvas.snapshot();
+        if self.canvas.rasterize_vector_layer(idx) {
+            let after = self.canvas.snapshot();
+            self.history.push(HistoryEntry::Structural { before, after });
+            self.vector_selected = None;
+            self.mark_dirty();
+            self.notify("Vector layer rasterized");
+        }
+    }
+
     pub fn layer_add(&mut self) {
         self.structural(|c| {
             c.add_layer_above();
@@ -1524,6 +1604,7 @@ impl App {
         self.structural(|c| {
             c.delete_active();
         });
+        self.vector_selected = None;
         self.notify("Layer deleted");
     }
 
@@ -1553,6 +1634,7 @@ impl App {
             let after = self.canvas.snapshot();
             self.history
                 .push(HistoryEntry::Structural { before, after });
+            self.vector_selected = None;
             self.mark_dirty();
             self.notify("Merged down");
         } else {
@@ -1561,6 +1643,18 @@ impl App {
     }
 
     pub fn layer_clear(&mut self) {
+        let idx = self.canvas.active.min(self.canvas.layers.len().saturating_sub(1));
+        if self.canvas.layers[idx].vectors.is_some() {
+            self.finish_layer_edit();
+            let before = self.canvas.snapshot();
+            self.canvas.clear_active();
+            let after = self.canvas.snapshot();
+            self.history.push(HistoryEntry::Structural { before, after });
+            self.vector_selected = None;
+            self.mark_dirty();
+            self.notify("Vector layer cleared");
+            return;
+        }
         if let Some(diff) = tools::clear_layer(&mut self.canvas) {
             self.push_tiles(Some(diff));
             self.notify("Layer cleared");
@@ -1710,6 +1804,13 @@ impl App {
     // Tool / color / brush
     // ------------------------------------------------------------------
 
+    fn cancel_vector_drag(&mut self) {
+        if let Some(orig) = self.vector_orig.take() {
+            self.canvas.restore(&orig);
+            self.mark_dirty();
+        }
+    }
+
     pub fn select_tool(&mut self, tool: Tool) {
         if let Some(kind) = tool.brush_kind() {
             self.select_brush_kind(kind);
@@ -1719,6 +1820,10 @@ impl App {
             return;
         }
         self.finish_layer_edit();
+        self.cancel_vector_drag();
+        if tool != Tool::Vector {
+            self.vector_selected = None;
+        }
         self.tool = tool;
         self.touch.reset();
     }
@@ -1733,6 +1838,8 @@ impl App {
 
     pub fn select_brush_kind(&mut self, kind: BrushKind) {
         self.finish_layer_edit();
+        self.cancel_vector_drag();
+        self.vector_selected = None;
         if self.brush != kind {
             self.brush_cache.insert(self.brush, self.brush_params);
             let params = self

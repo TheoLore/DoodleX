@@ -2,8 +2,10 @@ use std::f32::consts::TAU;
 
 use android_activity::input::{KeyAction, Keycode, KeyEvent, MotionAction, MotionEvent};
 use doodle_core::brush::StrokeRuntime;
+use doodle_core::history::HistoryEntry;
 use doodle_core::selection::Selection;
 use doodle_core::shape::{draw_shape, ShapeKind};
+use doodle_core::vector::VectorKind;
 use doodle_core::tools;
 
 use crate::state::{App, Dialog, Tool};
@@ -47,6 +49,12 @@ pub enum TouchMode {
         pointer_id: i32,
         start: [f32; 2],
         last_delta: (i32, i32),
+    },
+    VectorMove {
+        pointer_id: i32,
+        start: [f32; 2],
+        last_delta: (f32, f32),
+        element_id: u64,
     },
     CanvasNoop {
         pointer_id: i32,
@@ -170,6 +178,15 @@ impl App {
             }
             TouchMode::Move { .. } => {
                 self.cancel_move();
+            }
+            TouchMode::VectorMove { .. } => {
+                if let Some(orig) = self.vector_orig.take() {
+                    self.canvas.restore(&orig);
+                    self.mark_dirty();
+                }
+            }
+            TouchMode::Shape { .. } => {
+                self.vector_orig = None;
             }
             _ => {}
         }
@@ -352,6 +369,31 @@ impl App {
                                 start,
                                 current: c,
                             };
+                        }
+                    }
+                    TouchMode::VectorMove {
+                        pointer_id,
+                        start,
+                        last_delta,
+                        element_id,
+                    } => {
+                        if let Some((pos_px, _)) = pointer_by_id(me, pointer_id) {
+                            let c = self.canvas_pt(pos_px);
+                            let delta = (c[0] - start[0], c[1] - start[1]);
+                            if delta != last_delta {
+                                if let Some(orig) = self.vector_orig.as_ref() {
+                                    let orig = orig.clone();
+                                    self.canvas.restore(&orig);
+                                }
+                                self.canvas.translate_vector(element_id, delta.0, delta.1);
+                                self.mark_dirty();
+                                self.touch.mode = TouchMode::VectorMove {
+                                    pointer_id,
+                                    start,
+                                    last_delta: delta,
+                                    element_id,
+                                };
+                            }
                         }
                     }
                     TouchMode::Move {
@@ -539,26 +581,71 @@ impl App {
                     } => {
                         if action_pid == pointer_id {
                             let cur = action_pos.map(|(p, _)| self.canvas_pt(p)).unwrap_or(current);
-                            let shape = match self.tool {
-                                Tool::ShapeLine => Some(ShapeKind::Line),
-                                Tool::ShapeRect => Some(ShapeKind::Rectangle),
-                                Tool::ShapeEllipse => Some(ShapeKind::Ellipse),
-                                _ => None,
-                            };
-                            if let Some(shape) = shape {
-                                self.canvas.edit_start();
-                                let diff = draw_shape(
-                                    &mut self.canvas,
-                                    shape,
-                                    (start[0], start[1]),
-                                    (cur[0], cur[1]),
-                                    self.primary,
-                                    self.brush_params.size,
-                                    self.brush_params.opacity,
-                                    self.shape_filled,
-                                );
-                                self.push_tiles(diff);
+                            if self.tool == Tool::Vector {
+                                let before = self.vector_orig.take();
+                                let dx = cur[0] - start[0];
+                                let dy = cur[1] - start[1];
+                                if dx * dx + dy * dy >= 4.0 {
+                                    let kind = VectorKind::from_shape(self.vector_kind);
+                                    let element = self.canvas.add_vector_element(
+                                        kind,
+                                        (start[0], start[1]),
+                                        (cur[0], cur[1]),
+                                        self.primary,
+                                        self.brush_params.size,
+                                        self.shape_filled,
+                                        self.brush_params.opacity,
+                                    );
+                                    if let Some(before) = before {
+                                        let after = self.canvas.snapshot();
+                                        self.history.push(HistoryEntry::Structural { before, after });
+                                    }
+                                    self.vector_selected = Some(element.id);
+                                    self.mark_dirty();
+                                    self.notify(format!("Vector {} added", kind.label()));
+                                }
+                            } else {
+                                let shape = match self.tool {
+                                    Tool::ShapeLine => Some(ShapeKind::Line),
+                                    Tool::ShapeRect => Some(ShapeKind::Rectangle),
+                                    Tool::ShapeEllipse => Some(ShapeKind::Ellipse),
+                                    _ => None,
+                                };
+                                if let Some(shape) = shape {
+                                    self.canvas.edit_start();
+                                    let diff = draw_shape(
+                                        &mut self.canvas,
+                                        shape,
+                                        (start[0], start[1]),
+                                        (cur[0], cur[1]),
+                                        self.primary,
+                                        self.brush_params.size,
+                                        self.brush_params.opacity,
+                                        self.shape_filled,
+                                    );
+                                    self.push_tiles(diff);
+                                }
                             }
+                            self.touch.mode = TouchMode::Idle;
+                        }
+                    }
+                    TouchMode::VectorMove {
+                        pointer_id,
+                        last_delta,
+                        element_id,
+                        ..
+                    } => {
+                        if action_pid == pointer_id {
+                            let before = self.vector_orig.take();
+                            if last_delta != (0.0, 0.0) {
+                                if let Some(before) = before {
+                                    let after = self.canvas.snapshot();
+                                    self.history.push(HistoryEntry::Structural { before, after });
+                                    self.mark_dirty();
+                                    self.notify("Vector element moved");
+                                }
+                            }
+                            let _ = element_id;
                             self.touch.mode = TouchMode::Idle;
                         }
                     }
@@ -611,6 +698,14 @@ impl App {
 
     fn start_gesture(&mut self, me: &MotionEvent<'_>) {
         self.touch.cursor_canvas = None;
+        if matches!(self.touch.mode, TouchMode::VectorMove { .. }) {
+            if let Some(orig) = self.vector_orig.take() {
+                self.canvas.restore(&orig);
+                self.mark_dirty();
+            }
+        } else if matches!(self.touch.mode, TouchMode::Shape { .. }) {
+            self.vector_orig = None;
+        }
         if self.canvas.edit_active() {
             self.stroke.cancel(&mut self.canvas);
             self.ruler_anchor = None;
@@ -721,6 +816,30 @@ impl App {
                         current: c,
                     };
                 }
+                Tool::Vector => {
+                    if inside {
+                        let ct = self.transform();
+                        let scale = (ct.fit_scale * ct.zoom).max(1e-4);
+                        let tol = 12.0 / scale;
+                        self.vector_orig = Some(self.canvas.snapshot());
+                        if let Some(id) = self.canvas.hit_test_vector(c[0], c[1], tol) {
+                            self.vector_selected = Some(id);
+                            mode = TouchMode::VectorMove {
+                                pointer_id,
+                                start: c,
+                                last_delta: (0.0, 0.0),
+                                element_id: id,
+                            };
+                        } else {
+                            self.vector_selected = None;
+                            mode = TouchMode::Shape {
+                                pointer_id,
+                                start: c,
+                                current: c,
+                            };
+                        }
+                    }
+                }
                 Tool::Text => {
                     self.text_pos = (c[0], c[1]);
                     self.open_dialog(Dialog::Text);
@@ -742,6 +861,10 @@ impl App {
                     true
                 } else if self.fullscreen {
                     self.fullscreen = false;
+                    true
+                } else if self.vector_selected.is_some() {
+                    self.vector_selected = None;
+                    self.notify("Vector selection cleared");
                     true
                 } else if self.view.zoom != 1.0
                     || self.view.offset != [0.0, 0.0]

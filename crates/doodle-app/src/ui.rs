@@ -7,6 +7,7 @@ use doodle_core::project::{ExportFormat, ProjectSort};
 use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
 use doodle_core::settings::ThemeMode;
+use doodle_core::shape::ShapeKind;
 use doodle_core::text::{layout_text_segments, TextAlign};
 use doodle_core::transform::TransformParams;
 
@@ -1427,7 +1428,7 @@ fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
                             }
                         }
                         ToolGroup::Shape => {
-                            for tool in [Tool::ShapeLine, Tool::ShapeRect, Tool::ShapeEllipse, Tool::Text] {
+                            for tool in [Tool::ShapeLine, Tool::ShapeRect, Tool::ShapeEllipse, Tool::Vector, Tool::Text] {
                                 if chip(ui, tool.label(), app.tool == tool, true).clicked() {
                                     app.select_tool(tool);
                                     if tool == Tool::Text {
@@ -1435,7 +1436,34 @@ fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
                                     }
                                 }
                             }
-                            if app.tool != Tool::Text {
+                            if app.tool == Tool::Vector {
+                                for kind in ShapeKind::ALL {
+                                    if chip(ui, kind.label(), app.vector_kind == kind, true).clicked() {
+                                        app.vector_kind = kind;
+                                    }
+                                }
+                                if chip(ui, if app.shape_filled { "Filled" } else { "Outline" }, app.shape_filled, true).clicked() {
+                                    app.shape_filled = !app.shape_filled;
+                                }
+                                if app.vector_selected.is_some() {
+                                    if chip(ui, "Apply Style", false, true).clicked() {
+                                        app.vector_restyle_selected();
+                                    }
+                                    if chip(ui, "Duplicate", false, true).clicked() {
+                                        app.vector_duplicate_selected();
+                                    }
+                                    if chip(ui, "Delete", false, true).clicked() {
+                                        app.vector_delete_selected();
+                                    }
+                                }
+                                let active = app.canvas.active.min(app.canvas.layers.len().saturating_sub(1));
+                                if app.canvas.layers[active].vectors.is_some()
+                                    && chip(ui, "Rasterize Layer", false, true).clicked()
+                                {
+                                    app.vector_rasterize_active();
+                                }
+                                context_hint(ui, "Drag to create; tap or drag a vector element");
+                            } else if app.tool != Tool::Text {
                                 if chip(ui, if app.shape_filled { "Filled" } else { "Outline" }, app.shape_filled, true).clicked() {
                                     app.shape_filled = !app.shape_filled;
                                 }
@@ -1751,18 +1779,28 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     let pa = egui::pos2(a[0], a[1]);
                     let pb = egui::pos2(b[0], b[1]);
                     let stroke = egui::Stroke::new(1.8_f32, pal_preview());
-                    match app.tool {
-                        Tool::ShapeLine => {
+                    let shape = if app.tool == Tool::Vector {
+                        Some(app.vector_kind)
+                    } else {
+                        match app.tool {
+                            Tool::ShapeLine => Some(ShapeKind::Line),
+                            Tool::ShapeRect => Some(ShapeKind::Rectangle),
+                            Tool::ShapeEllipse => Some(ShapeKind::Ellipse),
+                            _ => None,
+                        }
+                    };
+                    match shape {
+                        Some(ShapeKind::Line) => {
                             p.line_segment([pa, pb], stroke);
                         }
-                        Tool::ShapeRect => {
+                        Some(ShapeKind::Rectangle) => {
                             let r = egui::Rect::from_two_pos(pa, pb);
                             if app.shape_filled {
                                 p.rect_filled(r, egui::CornerRadius::same(0), egui::Color32::from_rgba_unmultiplied(255, 217, 138, 70));
                             }
                             p.rect_stroke(r, egui::CornerRadius::same(0), stroke, egui::StrokeKind::Inside);
                         }
-                        Tool::ShapeEllipse => {
+                        Some(ShapeKind::Ellipse) => {
                             let r = egui::Rect::from_two_pos(pa, pb);
                             if app.shape_filled {
                                 p.add(egui::Shape::ellipse_filled(
@@ -1773,10 +1811,32 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                             }
                             p.add(egui::Shape::ellipse_stroke(r.center(), r.size() * 0.5, stroke));
                         }
-                        _ => {}
+                        None => {}
                     }
                 }
                 _ => {}
+            }
+
+            if app.tool == Tool::Vector && app.dialog == Dialog::None {
+                if let Some(id) = app.vector_selected {
+                    if let Some(el) = app.canvas.vector_element(id) {
+                        let b = el.bounds();
+                        let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+                        let pts: Vec<egui::Pos2> = corners
+                            .iter()
+                            .map(|pt| {
+                                let s = t.canvas_to_screen_pt(*pt);
+                                egui::pos2(s[0], s[1])
+                            })
+                            .collect();
+                        let stroke = egui::Stroke::new(1.8_f32, pal_primary());
+                        for i in 0..4 {
+                            p.line_segment([pts[i], pts[(i + 1) % 4]], stroke);
+                            p.circle_filled(pts[i], 5.0, pal_surface());
+                            p.circle_stroke(pts[i], 5.0, stroke);
+                        }
+                    }
+                }
             }
 
             if app.tool.brush_kind().is_some() && app.symmetry != Symmetry::None {
@@ -2551,6 +2611,7 @@ struct LayerRowData {
     blend: BlendMode,
     alpha_locked: bool,
     clipping: bool,
+    is_vector: bool,
     tex: Option<egui::TextureId>,
 }
 
@@ -2576,6 +2637,7 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
             blend: layer.blend,
             alpha_locked: layer.alpha_locked,
             clipping: layer.clipping,
+            is_vector: layer.vectors.is_some(),
             tex: app.layer_thumbs.get(&layer.id).map(|t| t.id()),
         });
     }
@@ -2613,6 +2675,7 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
                 meta.push_str(&format!("  /  {}%", (row.opacity * 100.0).round() as i32));
                 if row.alpha_locked { meta.push_str("  /  A"); }
                 if row.clipping { meta.push_str("  /  Clip"); }
+                if row.is_vector { meta.push_str("  /  Vector"); }
                 p.text(egui::pos2(text_rect.left(), text_rect.top() + 10.0), egui::Align2::LEFT_CENTER, truncate(&row.name, 18), egui::FontId::proportional(13.0), if selected { pal_on_surf() } else { pal_on_surf_var() });
                 p.text(egui::pos2(text_rect.left(), text_rect.top() + 28.0), egui::Align2::LEFT_CENTER, meta, egui::FontId::proportional(10.0), pal_on_surf_var());
                 if text_resp.clicked() {

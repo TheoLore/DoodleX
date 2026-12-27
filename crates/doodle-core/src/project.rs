@@ -11,6 +11,7 @@ use crate::blend::BlendMode;
 use crate::canvas::Canvas;
 use crate::color::Color;
 use crate::layer::Layer;
+use crate::vector::VectorElement;
 
 pub const PROJECT_VERSION: u32 = 1;
 const META_FILE: &str = "project.json";
@@ -26,6 +27,8 @@ pub struct LayerMeta {
     pub visible: bool,
     pub alpha_locked: bool,
     pub clipping: bool,
+    #[serde(default)]
+    pub vectors: Option<Vec<VectorElement>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,6 +39,8 @@ pub struct ProjectMeta {
     pub active: usize,
     pub next_layer_id: u64,
     pub layers: Vec<LayerMeta>,
+    #[serde(default)]
+    pub next_vector_id: u64,
     pub updated_at: u64,
     #[serde(default)]
     pub name: String,
@@ -459,6 +464,7 @@ fn write_project_stage(
             visible: layer.visible,
             alpha_locked: layer.alpha_locked,
             clipping: layer.clipping,
+            vectors: layer.vectors.clone(),
         });
     }
     let composite_bytes = encode_png(&canvas.composite, canvas.width, canvas.height)?;
@@ -473,6 +479,7 @@ fn write_project_stage(
         active: canvas.active,
         next_layer_id: canvas.next_layer_id,
         layers: metas,
+        next_vector_id: canvas.next_vector_id,
         updated_at,
         name: clean_project_name(name, id),
     };
@@ -547,6 +554,7 @@ pub fn load_project(root: &Path, id: &str) -> Result<Canvas, String> {
         layer.visible = lm.visible;
         layer.alpha_locked = lm.alpha_locked;
         layer.clipping = lm.clipping;
+        layer.vectors = lm.vectors.clone();
         layers.push(layer);
     }
     if layers.is_empty() {
@@ -554,13 +562,15 @@ pub fn load_project(root: &Path, id: &str) -> Result<Canvas, String> {
     }
     let max_id = layers.iter().map(|l| l.id).max().unwrap_or(0);
     let next_id = meta.next_layer_id.max(max_id + 1);
-    Ok(Canvas::with_layers(
+    let mut canvas = Canvas::with_layers(
         meta.width,
         meta.height,
         layers,
         meta.active,
         next_id,
-    ))
+    );
+    canvas.next_vector_id = canvas.next_vector_id.max(meta.next_vector_id.max(1));
+    Ok(canvas)
 }
 
 fn load_thumbnail(dir: &Path) -> Option<Thumbnail> {
@@ -1073,4 +1083,47 @@ mod tests {
         let (w, h, _) = decode_image(&bytes).unwrap();
         assert_eq!((w, h), (16, 16));
     }
+    #[test]
+    fn vector_layers_roundtrip_and_keep_editable_elements() {
+        let tmp = TempDir::new();
+        let root = tmp.0.join("projects");
+        let mut c = Canvas::new(96, 96);
+        let el = c.add_vector_element(
+            crate::vector::VectorKind::Ellipse,
+            (12.0, 12.0),
+            (72.0, 52.0),
+            Color::rgb(255, 0, 0),
+            6.0,
+            true,
+            1.0,
+        );
+        assert_eq!(c.layers.len(), 2);
+        assert!(c.layers[0].vectors.is_none());
+        assert_eq!(c.layers[1].vectors.as_ref().map(|v| v.len()), Some(1));
+        assert_eq!(c.composite_color(42, 32), Color::rgb(255, 0, 0));
+        let other = c
+            .add_vector_element(
+                crate::vector::VectorKind::Line,
+                (4.0, 84.0),
+                (90.0, 84.0),
+                Color::rgb(0, 0, 255),
+                4.0,
+                false,
+                1.0,
+            );
+        assert_eq!(other.id, 2);
+        assert!(c.translate_vector(el.id, 6.0, 4.0));
+        assert_eq!(c.composite_color(42, 32), Color::rgb(255, 0, 0));
+        assert!(c.duplicate_vector(el.id).is_some());
+        save_project_named(&root, "vec", &mut c, 42, "Vector test").unwrap();
+        let mut loaded = load_project(&root, "vec").unwrap();
+        assert_eq!(loaded.layers.len(), 2);
+        assert_eq!(loaded.layers[1].vectors.as_ref().map(|v| v.len()), Some(3));
+        assert_eq!(loaded.next_vector_id, 4);
+        let rect = loaded.vector_element(1).unwrap();
+        assert_eq!(rect.start, [18.0, 16.0]);
+        assert!(loaded.hit_test_vector(48.0, 36.0, 3.0) == Some(3));
+        save_project_named(&root, "vec2", &mut loaded, 43, "Copy").unwrap();
+    }
+
 }

@@ -20,6 +20,7 @@ pub mod settings;
 pub mod shape;
 pub mod text;
 pub mod tools;
+pub mod vector;
 pub mod transform;
 
 pub use blend::BlendMode;
@@ -36,5 +37,6 @@ pub use ruler::{Ruler, RulerKind};
 pub use selection::{Selection, SelectionMode};
 pub use settings::{load_settings, save_settings, ThemeMode, UserSettings};
 pub use shape::{draw_shape, ShapeKind};
+pub use vector::{VectorElement, VectorKind};
 pub use text::{layout_text_segments, render_text, TextAlign, TextOptions};
 pub use transform::{transform_active, TransformParams};

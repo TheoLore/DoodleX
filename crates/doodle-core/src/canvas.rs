@@ -5,6 +5,7 @@ use crate::blend::composite_pixel;
 use crate::color::Color;
 use crate::layer::Layer;
 use crate::selection::{RectI, Selection};
+use crate::vector::{render_vector_layer, VectorElement, VectorKind};
 
 /// Tile size used for dirty tracking, undo snapshots and GPU uploads.
 pub const TILE: u32 = 128;
@@ -132,6 +133,7 @@ pub struct Canvas {
     pub active: usize,
     pub selection: Option<Selection>,
     pub next_layer_id: u64,
+    pub next_vector_id: u64,
     /// Cached flattened straight-alpha sRGBA image (width * height * 4).
     pub composite: Vec<u8>,
     pub tiles_x: u32,
@@ -164,6 +166,14 @@ impl Canvas {
         let active = active.min(layers.len() - 1);
         let tiles_x = (width + TILE - 1) / TILE;
         let tiles_y = (height + TILE - 1) / TILE;
+        let next_vector_id = layers
+            .iter()
+            .filter_map(|l| l.vectors.as_ref())
+            .flat_map(|v| v.iter())
+            .map(|e| e.id + 1)
+            .max()
+            .unwrap_or(1)
+            .max(1);
         let mut canvas = Self {
             width,
             height,
@@ -171,6 +181,7 @@ impl Canvas {
             active,
             selection: None,
             next_layer_id,
+            next_vector_id,
             composite: vec![0u8; width as usize * height as usize * 4],
             tiles_x,
             tiles_y,
@@ -460,7 +471,10 @@ impl Canvas {
             .next_layer_id
             .max(layers.iter().map(|l| l.id + 1).max().unwrap_or(1))
             .max(2);
-        *self = Self::with_layers(width, height, layers, snap.active, next_id);
+        let keep_vector_id = self.next_vector_id.max(1);
+        let mut next = Self::with_layers(width, height, layers, snap.active, next_id);
+        next.next_vector_id = next.next_vector_id.max(keep_vector_id);
+        *self = next;
     }
 
     /// Replace the document pixels and dimensions as one structural step, keeping the
@@ -476,7 +490,10 @@ impl Canvas {
             .next_layer_id
             .max(layers.iter().map(|l| l.id + 1).max().unwrap_or(1))
             .max(2);
-        *self = Self::with_layers(width, height, layers, active, next_id);
+        let keep_vector_id = self.next_vector_id.max(1);
+        let mut next = Self::with_layers(width, height, layers, active, next_id);
+        next.next_vector_id = next.next_vector_id.max(keep_vector_id);
+        *self = next;
     }
 
     fn insert_layer_above_active(&mut self, layer: Layer) -> usize {
@@ -512,6 +529,13 @@ impl Canvas {
         copy.id = id;
         copy.name = format!("{} copy", copy.name);
         copy.clipping = false;
+        if let Some(vectors) = copy.vectors.as_mut() {
+            for element in vectors.iter_mut() {
+                let new_vec_id = self.next_vector_id.max(1);
+                self.next_vector_id = new_vec_id + 1;
+                element.id = new_vec_id;
+            }
+        }
         self.insert_layer_above_active(copy)
     }
 
@@ -581,16 +605,186 @@ impl Canvas {
             self.layers[bottom_i].pixels = Arc::new(out);
             self.layers[bottom_i].alpha_locked = false;
         }
+        self.layers[bottom_i].vectors = None;
         self.layers.remove(top_i);
         self.active = bottom_i.min(self.layers.len() - 1);
         self.mark_all_dirty();
         true
     }
 
-    /// Clear the active layer to transparent.
+    /// Clear the active layer to transparent. Vector layers keep their layer type
+    /// but lose all elements.
     pub fn clear_active(&mut self) {
-        self.active_layer_mut().clear();
+        let layer = self.active_layer_mut();
+        if let Some(v) = layer.vectors.as_mut() {
+            v.clear();
+        }
+        layer.clear();
         self.mark_all_dirty();
+    }
+
+    /// Turn every live vector layer into a plain raster layer while keeping its
+    /// rendered pixels intact. Used before whole-document pixel transforms.
+    pub fn flatten_vectors(&mut self) {
+        for layer in &mut self.layers {
+            layer.vectors = None;
+        }
+    }
+
+    /// A pixel edit on a vector layer rasterizes that layer in place so editable
+    /// vector data never goes stale relative to the pixel buffer.
+    pub fn flatten_active_vector(&mut self) -> bool {
+        let layer = self.active_layer_mut();
+        if layer.vectors.take().is_some() {
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ensure the active layer is a vector layer, adding one above the active
+    /// raster layer when needed.
+    pub fn ensure_vector_layer(&mut self) -> usize {
+        if self.active_layer().vectors.is_some() {
+            return self.active.min(self.layers.len() - 1);
+        }
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let count = self.layers.iter().filter(|l| l.vectors.is_some()).count() + 1;
+        let mut layer = Layer::new(id, format!("Vector {}", count), self.width, self.height);
+        layer.vectors = Some(Vec::new());
+        self.insert_layer_above_active(layer)
+    }
+
+    fn rerender_vector_layer(&mut self, layer_index: usize) {
+        let Some(elements) = self.layers[layer_index].vectors.clone() else {
+            return;
+        };
+        let pixels = render_vector_layer(self.width, self.height, &elements);
+        self.layers[layer_index].pixels = Arc::new(pixels);
+        self.mark_all_dirty();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_vector_element(
+        &mut self,
+        kind: VectorKind,
+        start: (f32, f32),
+        end: (f32, f32),
+        color: Color,
+        width: f32,
+        filled: bool,
+        opacity: f32,
+    ) -> VectorElement {
+        let idx = self.ensure_vector_layer();
+        let id = self.next_vector_id.max(1);
+        self.next_vector_id = id + 1;
+        let element = VectorElement {
+            id,
+            kind,
+            start: [start.0, start.1],
+            end: [end.0, end.1],
+            color,
+            width: width.max(1.0),
+            filled,
+            opacity: opacity.clamp(0.0, 1.0),
+        };
+        if let Some(v) = self.layers[idx].vectors.as_mut() {
+            v.push(element.clone());
+        }
+        self.rerender_vector_layer(idx);
+        element
+    }
+
+    fn vector_location(&self, id: u64) -> Option<(usize, usize)> {
+        for (li, layer) in self.layers.iter().enumerate() {
+            if let Some(v) = &layer.vectors {
+                if let Some(ei) = v.iter().position(|e| e.id == id) {
+                    return Some((li, ei));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn vector_element(&self, id: u64) -> Option<&VectorElement> {
+        let (li, ei) = self.vector_location(id)?;
+        self.layers[li].vectors.as_ref().map(|v| &v[ei])
+    }
+
+    /// Find the topmost vector element under a point, searching from the active
+    /// layer outward across vector layers (topmost layer first).
+    pub fn hit_test_vector(&self, x: f32, y: f32, tolerance: f32) -> Option<u64> {
+        for layer in self.layers.iter().rev() {
+            let Some(elements) = &layer.vectors else {
+                continue;
+            };
+            for element in elements.iter().rev() {
+                if element.hit_test(x, y, tolerance) {
+                    return Some(element.id);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn translate_vector(&mut self, id: u64, dx: f32, dy: f32) -> bool {
+        let Some((li, ei)) = self.vector_location(id) else {
+            return false;
+        };
+        if let Some(v) = self.layers[li].vectors.as_mut() {
+            v[ei].translate(dx, dy);
+        } else {
+            return false;
+        }
+        self.rerender_vector_layer(li);
+        true
+    }
+
+    pub fn restyle_vector(&mut self, id: u64, color: Color, width: f32, filled: bool) -> bool {
+        let Some((li, ei)) = self.vector_location(id) else {
+            return false;
+        };
+        if let Some(v) = self.layers[li].vectors.as_mut() {
+            v[ei].color = color;
+            v[ei].width = width.max(1.0);
+            v[ei].filled = filled;
+        } else {
+            return false;
+        }
+        self.rerender_vector_layer(li);
+        true
+    }
+
+    pub fn remove_vector(&mut self, id: u64) -> bool {
+        let Some((li, ei)) = self.vector_location(id) else {
+            return false;
+        };
+        if let Some(v) = self.layers[li].vectors.as_mut() {
+            v.remove(ei);
+        }
+        self.rerender_vector_layer(li);
+        true
+    }
+
+    pub fn duplicate_vector(&mut self, id: u64) -> Option<u64> {
+        let (li, ei) = self.vector_location(id)?;
+        let mut copy = self.layers[li].vectors.as_ref()?.get(ei)?.clone();
+        let new_id = self.next_vector_id.max(1);
+        self.next_vector_id = new_id + 1;
+        copy.id = new_id;
+        copy.translate(14.0, 14.0);
+        self.layers[li].vectors.as_mut()?.push(copy);
+        self.rerender_vector_layer(li);
+        Some(new_id)
+    }
+
+    /// Convert a vector layer into a plain raster layer at its current layer slot.
+    pub fn rasterize_vector_layer(&mut self, layer_index: usize) -> bool {
+        let Some(layer) = self.layers.get_mut(layer_index) else {
+            return false;
+        };
+        layer.vectors.take().is_some()
     }
 
     // ------------------------------------------------------------------
@@ -603,6 +797,7 @@ impl Canvas {
 
     pub fn edit_start(&mut self) {
         if self.edit.is_none() {
+            self.flatten_active_vector();
             let layer_id = self.active_layer().id;
             self.edit = Some(ActiveEdit {
                 layer_id,

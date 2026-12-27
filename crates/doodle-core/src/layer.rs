@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::blend::BlendMode;
 use crate::color::Color;
+use crate::vector::VectorElement;
 
 /// One raster layer. Pixels are straight-alpha sRGBA, row major, width * height * 4 bytes.
 /// The pixel buffer is reference counted so snapshots / undo entries are cheap.
@@ -17,6 +18,8 @@ pub struct Layer {
     pub visible: bool,
     pub alpha_locked: bool,
     pub clipping: bool,
+    /// `Some` marks a live vector layer whose pixel buffer is its rendered cache.
+    pub vectors: Option<Vec<VectorElement>>,
 }
 
 impl Layer {
@@ -32,6 +35,7 @@ impl Layer {
             visible: true,
             alpha_locked: false,
             clipping: false,
+            vectors: None,
         }
     }
 

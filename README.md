@@ -7,14 +7,14 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 - Original Material 3 studio UI (Dark, Light & OLED Black themes with palette tokens, persistent settings): compact top bar with Ruler & Fullscreen toggles, 10 tool groups, contextual action strip, dual size/opacity sliders, overlapping primary/secondary color chips, and modal dialogs.
 - 16 pressure-sensitive brushes: pen, pencil, marker, paint brush, airbrush, ink, calligraphy, chalk, charcoal, pastel, watercolor, neon, pixel, eraser, smudge, blur; brush search, recently used brushes, stroke previews, per-brush parameter memory, pressure dynamics, stabilizer, grain, and symmetry (vertical, horizontal, both, radial).
 - Drawing rulers with exact mathematical snapping: Straight, Parallel, Circle, and Ellipse guides with live canvas overlays, angle/radius/center controls, and quick presets.
-- Tools: bucket fill (contiguous/global, tolerance, all-layer sampling, alpha lock), linear/radial gradient, eyedropper, move tool, **Layer Transform** dialog (premultiplied bilinear scale, rotate, offset, flip H/V with live preview), **Shape tools** (line, rectangle, ellipse with outline/filled & live preview), **Vector Text tool** (pure-Rust anti-aliased ASCII stroke font, multi-line, alignment, weight, rotation, on-screen keypad, live canvas preview, new-layer option), rectangle/lasso selection, magic wand with boolean modes (Replace/Add/Subtract/Intersect), select all, invert, fill, copy/cut/paste, and delete selection.
+- Tools: bucket fill (contiguous/global, tolerance, all-layer sampling, alpha lock), linear/radial gradient, eyedropper, move tool, **Layer Transform** dialog (premultiplied bilinear scale, rotate, offset, flip H/V with live preview), **Shape tools** (line, rectangle, ellipse with outline/filled & live preview), **editable Vector tools** (line, rectangle, ellipse on automatic Vector layers: drag to create, tap/drag to select and move, apply style, duplicate, delete, rasterize; elements persist in project metadata and render into exports/thumbnails), **Vector Text tool** (pure-Rust anti-aliased ASCII stroke font, multi-line, alignment, weight, rotation, on-screen keypad, live canvas preview, new-layer option), rectangle/lasso selection, magic wand with boolean modes (Replace/Add/Subtract/Intersect), select all, invert, fill, copy/cut/paste, and delete selection.
 - **Comic Frame Divider**: 7 panel layouts (2 Side, 2 Stack, 3 Tier, 4-Koma, 2x2, Hero + 2, 2x3) with adjustable margin, gutter, border width, primary border color, and optional gutter fill.
 - **Procedural Material Library**: Halftone, Tone Lines, Crosshatch, Checker, Speed Lines, Speech Bubble, and Burst Bubble (respecting selection & primary color).
 - **Floating Reference Window**: draggable, resizable live canvas overview or imported reference image with tap-to-sample color picking.
 - **Drawing Playback**: memory-bounded session timelapse recorder with Play/Pause, Restart, 1x/2x/4x speed, and timeline scrubbing.
 - Color dialog with HSV square, RGB/hue/alpha sliders, hex input, primary/secondary targets, recent colors, and an editable preset palette.
 - 17 filters across five categories with live preview: brightness/contrast, hue/saturation, vibrance, temperature, invert, grayscale, sepia, blur, sharpen, emboss, edge detect, posterize, threshold, vignette, noise, pixelate, chromatic shift.
-- Layer stack with thumbnails, opacity, 18 blend modes, visibility, alpha lock, clipping masks, flip horizontal/vertical, duplicate, reorder, merge down, merge visible, clear, and delete.
+- Layer stack with thumbnails, vector-layer badge, opacity, 18 blend modes, visibility, alpha lock, clipping masks, flip horizontal/vertical, duplicate, reorder, merge down, merge visible, clear, and delete.
 - Canvas operations: resize, rotate 90, flip horizontal/vertical, trim transparent edges, presets, custom size, grid overlay, and five background styles (white, paper, blueprint, dark, transparent).
 - Multi-project gallery with thumbnails, paging, rename, duplicate, delete, per-project export, sorting (Recent/Oldest/Name/Size), and image import as a fitted new layer or floating reference.
 - Export dialog with PNG/JPEG format, 10-200% output scale, JPEG quality, transparent or flattened background, and destination confirmation.
@@ -22,7 +22,7 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 
 ## Controls
 
-- One finger on canvas: draw or use the selected tool; drag with Move to reposition the active layer or selection; tap with Text to place text.
+- One finger on canvas: draw or use the selected tool; drag with Move to reposition the active layer or selection; tap or drag with Vector to select/move an element, or drag empty canvas to create one; tap with Text to place text.
 - Two fingers on canvas: pan, pinch zoom, and twist to rotate; a second finger cancels the current stroke and starts transforming.
 - Quick taps: two-finger tap to undo, three-finger tap to redo (configurable in Settings).
 - Top bar: Home/Gallery, Undo, Redo, project summary/menu, Rulers, Fullscreen, Layers with count badge, and More menu.
@@ -31,7 +31,7 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 
 ## Project layout
 
-- `crates/doodle-core/` - platform-independent engine: canvas tiles, layers, blending, brushes, rulers, shapes, text rasterizer, affine transform, comic panels & materials, tools, selections, filters, ops, history, persistent settings, and atomic project/import/export IO. Includes host unit tests.
+- `crates/doodle-core/` - platform-independent engine: canvas tiles, layers, vector elements/renderer, blending, brushes, rulers, shapes, text rasterizer, affine transform, comic panels & materials, tools, selections, filters, ops, history, persistent settings, and atomic project/import/export IO. Includes host unit tests.
 - `crates/doodle-app/` - Android entrypoint (`android_main`), Vulkan (`ash` + hand-written SPIR-V) + EGL/GLES3 (`glow`) renderers behind a common `Renderer` trait, egui UI, floating reference window, state/actions, and touch/key input.
 - `android/` - NativeActivity manifest and resources/icons.
 - `.github/workflows/android.yml` - runs core tests, cross-compiles `doodle-app` for arm64-v8a/armeabi-v7a/x86_64 with `cargo-ndk`, packages/signs the APK, and updates the rolling `latest` prerelease.

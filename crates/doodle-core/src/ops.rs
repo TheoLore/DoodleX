@@ -219,6 +219,7 @@ fn cropped_pixels(pixels: &[u8], w: usize, x0: usize, y0: usize, nw: usize, nh: 
 
 /// Rotate the whole document by 90 degrees, carrying layers and selection.
 pub fn rotate_canvas(canvas: &mut Canvas, clockwise: bool) -> bool {
+    canvas.flatten_vectors();
     let old_w = canvas.width;
     let old_h = canvas.height;
     let new_w = old_h;
@@ -240,6 +241,7 @@ pub fn rotate_canvas(canvas: &mut Canvas, clockwise: bool) -> bool {
 
 /// Mirror the whole document horizontally (left <-> right).
 pub fn flip_canvas_horizontal(canvas: &mut Canvas) -> bool {
+    canvas.flatten_vectors();
     let cw = canvas.width;
     let ch = canvas.height;
     let w = cw as usize;
@@ -256,6 +258,7 @@ pub fn flip_canvas_horizontal(canvas: &mut Canvas) -> bool {
 
 /// Mirror the whole document vertically (top <-> bottom).
 pub fn flip_canvas_vertical(canvas: &mut Canvas) -> bool {
+    canvas.flatten_vectors();
     let cw = canvas.width;
     let ch = canvas.height;
     let w = cw as usize;
@@ -272,6 +275,7 @@ pub fn flip_canvas_vertical(canvas: &mut Canvas) -> bool {
 
 /// Mirror just the active layer horizontally.
 pub fn flip_layer_horizontal(canvas: &mut Canvas) -> bool {
+    canvas.flatten_active_vector();
     let li = canvas.active.min(canvas.layers.len().saturating_sub(1));
     let layer = &canvas.layers[li];
     let w = layer.width as usize;
@@ -284,6 +288,7 @@ pub fn flip_layer_horizontal(canvas: &mut Canvas) -> bool {
 
 /// Mirror just the active layer vertically.
 pub fn flip_layer_vertical(canvas: &mut Canvas) -> bool {
+    canvas.flatten_active_vector();
     let li = canvas.active.min(canvas.layers.len().saturating_sub(1));
     let layer = &canvas.layers[li];
     let w = layer.width as usize;
@@ -305,6 +310,7 @@ pub fn resize_canvas(canvas: &mut Canvas, new_w: u32, new_h: u32) -> bool {
     {
         return false;
     }
+    canvas.flatten_vectors();
     let dx = ((new_w as i64 - canvas.width as i64).div_euclid(2)) as i32;
     let dy = ((new_h as i64 - canvas.height as i64).div_euclid(2)) as i32;
     let selection = canvas
@@ -324,6 +330,7 @@ pub fn resize_canvas(canvas: &mut Canvas, new_w: u32, new_h: u32) -> bool {
 
 /// Shrink the canvas to the non-transparent bounds of every layer.
 pub fn trim_transparent(canvas: &mut Canvas) -> bool {
+    canvas.flatten_vectors();
     let w = canvas.width as usize;
     let h = canvas.height as usize;
     let mut x0 = usize::MAX;
@@ -366,6 +373,7 @@ pub fn trim_transparent(canvas: &mut Canvas) -> bool {
 /// Merge every visible layer into the lowest visible layer, respecting blend modes,
 /// opacity and clipping. Hidden layers are preserved.
 pub fn merge_visible(canvas: &mut Canvas) -> bool {
+    canvas.flatten_vectors();
     let visible: Vec<usize> = canvas
         .layers
         .iter()
@@ -429,6 +437,7 @@ pub fn merge_visible(canvas: &mut Canvas) -> bool {
             continue;
         }
         let mut copy = layer.clone();
+        copy.vectors = None;
         if i == bottom {
             if let Some(pixels) = merged_pixels.take() {
                 copy.pixels = Arc::new(pixels);
@@ -609,6 +618,7 @@ pub fn translate_active(canvas: &mut Canvas, dx: i32, dy: i32) -> bool {
     if dx == 0 && dy == 0 {
         return false;
     }
+    canvas.flatten_active_vector();
     let li = canvas.active.min(canvas.layers.len().saturating_sub(1));
     let (w, h, old) = {
         let layer = &canvas.layers[li];

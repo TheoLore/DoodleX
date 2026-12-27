@@ -126,6 +126,7 @@ pub fn transform_active(canvas: &mut Canvas, params: &TransformParams) -> bool {
     if params.is_identity() {
         return false;
     }
+    canvas.flatten_active_vector();
     let li = canvas.active.min(canvas.layers.len().saturating_sub(1));
     let w = canvas.layers[li].width as usize;
     let h = canvas.layers[li].height as usize;

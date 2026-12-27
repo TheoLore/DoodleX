@@ -23,7 +23,7 @@ impl ShapeKind {
     }
 }
 
-fn sdf_line(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+pub(crate) fn sdf_line(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let vx = bx - ax;
     let vy = by - ay;
     let len2 = vx * vx + vy * vy;
@@ -37,7 +37,7 @@ fn sdf_line(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn sdf_rect(x: f32, y: f32, cx: f32, cy: f32, hx: f32, hy: f32) -> f32 {
+pub(crate) fn sdf_rect(x: f32, y: f32, cx: f32, cy: f32, hx: f32, hy: f32) -> f32 {
     let dx = (x - cx).abs() - hx;
     let dy = (y - cy).abs() - hy;
     let ox = dx.max(0.0);
@@ -45,7 +45,7 @@ fn sdf_rect(x: f32, y: f32, cx: f32, cy: f32, hx: f32, hy: f32) -> f32 {
     (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0)
 }
 
-fn sdf_ellipse(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
+pub(crate) fn sdf_ellipse(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
     if rx <= 0.0001 || ry <= 0.0001 {
         return ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt();
     }
