@@ -31,7 +31,6 @@ pub struct PaintParams {
 }
 
 pub trait Renderer {
-    fn kind(&self) -> BackendKind;
     fn capabilities(&self) -> &BackendCapabilities;
     fn render(
         &mut self,
@@ -52,8 +51,9 @@ pub fn create_renderer(window_ptr: *mut c_void) -> Result<Box<dyn Renderer>, Str
     match gl::GlBackend::new(window_ptr) {
         Ok(b) => {
             log::info!(
-                "GLES3 backend selected: {} (max texture {})",
+                "GLES3 backend selected: {} ({:?}, max texture {})",
                 b.capabilities().device_name,
+                b.capabilities().kind,
                 b.capabilities().max_texture_size
             );
             return Ok(Box::new(b));
@@ -64,8 +64,9 @@ pub fn create_renderer(window_ptr: *mut c_void) -> Result<Box<dyn Renderer>, Str
     }
     let b = vulkan::VulkanBackend::new(window_ptr)?;
     log::info!(
-        "Vulkan backend selected: {} (max texture {})",
+        "Vulkan backend selected: {} ({:?}, max texture {})",
         b.capabilities().device_name,
+        b.capabilities().kind,
         b.capabilities().max_texture_size
     );
     Ok(Box::new(b))

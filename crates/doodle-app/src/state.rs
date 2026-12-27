@@ -99,21 +99,6 @@ impl ToolGroup {
         ToolGroup::Shape,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ToolGroup::Brush => "Brush",
-            ToolGroup::Eraser => "Eraser",
-            ToolGroup::Smudge => "Smudge",
-            ToolGroup::Blur => "Blur",
-            ToolGroup::Bucket => "Fill",
-            ToolGroup::Gradient => "Gradient",
-            ToolGroup::Picker => "Picker",
-            ToolGroup::Move => "Move",
-            ToolGroup::Select => "Select",
-            ToolGroup::Shape => "Shape",
-        }
-    }
-
     pub fn default_tool(self) -> Tool {
         match self {
             ToolGroup::Brush => Tool::Pen,
@@ -131,37 +116,6 @@ impl ToolGroup {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 28] = [
-        Tool::Pen,
-        Tool::Pencil,
-        Tool::Marker,
-        Tool::Brush,
-        Tool::Airbrush,
-        Tool::Ink,
-        Tool::Calligraphy,
-        Tool::Chalk,
-        Tool::Charcoal,
-        Tool::Pastel,
-        Tool::Watercolor,
-        Tool::Neon,
-        Tool::Pixel,
-        Tool::Eraser,
-        Tool::Smudge,
-        Tool::Blur,
-        Tool::Bucket,
-        Tool::Gradient,
-        Tool::Eyedropper,
-        Tool::Move,
-        Tool::SelectRect,
-        Tool::SelectLasso,
-        Tool::MagicWand,
-        Tool::ShapeLine,
-        Tool::ShapeRect,
-        Tool::ShapeEllipse,
-        Tool::Vector,
-        Tool::Text,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Tool::Pen => "Pen",
@@ -457,8 +411,10 @@ pub struct App {
     pub gallery: Vec<GalleryEntry>,
     pub gallery_page: usize,
     pub gallery_sort: ProjectSort,
+    pub gallery_focus: Option<String>,
     pub rename_target: Option<String>,
     pub rename_buf: String,
+    pub rename_upper: bool,
     pub new_w: u32,
     pub new_h: u32,
     pub new_bg: CanvasBg,
@@ -870,8 +826,10 @@ impl App {
             gallery: Vec::new(),
             gallery_page: 0,
             gallery_sort: ProjectSort::Recent,
+            gallery_focus: None,
             rename_target: None,
             rename_buf: String::new(),
+            rename_upper: false,
             new_w: 1080,
             new_h: 1920,
             new_bg: CanvasBg::White,
@@ -1009,7 +967,7 @@ impl App {
             return;
         }
         self.screen_px = (sw, sh);
-        let ppp = ((sw.min(sh) as f32) / 420.0).clamp(1.2, 3.6);
+        let ppp = ((sw.min(sh) as f32) / 380.0).clamp(1.25, 5.0);
         self.ppp = ppp;
         self.screen_pt = [sw as f32 / ppp, sh as f32 / ppp];
     }
@@ -1242,6 +1200,14 @@ impl App {
             self.screen = screen_before;
             self.dialog = if dialog_before == Dialog::Gallery { Dialog::Gallery } else { Dialog::None };
         }
+        if self.gallery_focus.as_deref() == Some(id) {
+            self.gallery_focus = None;
+        }
+        if self.rename_target.as_deref() == Some(id) {
+            self.rename_target = None;
+            self.rename_buf.clear();
+            self.rename_upper = false;
+        }
         self.reload_gallery();
         self.confirm_delete = None;
         self.notify("Project deleted");
@@ -1255,6 +1221,7 @@ impl App {
         }
         self.rename_target = None;
         self.rename_buf.clear();
+        self.rename_upper = false;
         self.reload_gallery();
     }
 
@@ -1286,6 +1253,11 @@ impl App {
             .into_iter()
             .map(|info| GalleryEntry { info, thumb: None })
             .collect();
+        if let Some(focus) = &self.gallery_focus {
+            if !self.gallery.iter().any(|g| &g.info.id == focus) {
+                self.gallery_focus = None;
+            }
+        }
         self.confirm_delete = None;
         let pages = self.gallery_pages();
         if self.gallery_page >= pages {
@@ -1808,15 +1780,6 @@ impl App {
         self.notify("Inverted selection");
     }
 
-    pub fn cycle_gradient_type(&mut self) {
-        self.gradient_radial = !self.gradient_radial;
-        self.notify(if self.gradient_radial {
-            "Radial gradient"
-        } else {
-            "Linear gradient"
-        });
-    }
-
     // ------------------------------------------------------------------
     // Tool / color / brush
     // ------------------------------------------------------------------
@@ -1999,6 +1962,12 @@ impl App {
         }
         if self.dialog == Dialog::Playback {
             self.playback_playing = false;
+        }
+        if self.dialog == Dialog::Gallery {
+            self.gallery_focus = None;
+            self.rename_target = None;
+            self.rename_buf.clear();
+            self.rename_upper = false;
         }
         self.confirm_delete = None;
         self.dialog = Dialog::None;
@@ -2197,10 +2166,6 @@ impl App {
         }
     }
 
-    pub fn canvas_to_screen_pt(&self, x: f32, y: f32) -> [f32; 2] {
-        self.transform().canvas_to_screen_pt([x, y])
-    }
-
     pub fn screen_to_canvas_pt(&self, p: [f32; 2]) -> [f32; 2] {
         self.transform().screen_to_canvas_pt(p)
     }
@@ -2238,10 +2203,6 @@ impl App {
     pub fn rotate_view_90(&mut self) {
         self.view.rotation += PI * 0.5;
         self.view.offset = [0.0, 0.0];
-    }
-
-    pub fn flush_input_events(&mut self) {
-        self.egui_events.clear();
     }
 }
 

@@ -858,6 +858,22 @@ impl App {
         match event.key_code() {
             Keycode::Back => {
                 if self.dialog != Dialog::None {
+                    if self.dialog == Dialog::Gallery {
+                        if self.confirm_delete.is_some() {
+                            self.confirm_delete = None;
+                            return true;
+                        }
+                        if self.rename_target.is_some() {
+                            self.rename_target = None;
+                            self.rename_buf.clear();
+                            self.rename_upper = false;
+                            return true;
+                        }
+                        if self.gallery_focus.is_some() {
+                            self.gallery_focus = None;
+                            return true;
+                        }
+                    }
                     self.close_dialog();
                     true
                 } else if self.screen == Screen::Home {

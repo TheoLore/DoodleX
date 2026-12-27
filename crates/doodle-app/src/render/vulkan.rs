@@ -1574,10 +1574,6 @@ impl VulkanBackend {
 }
 
 impl Renderer for VulkanBackend {
-    fn kind(&self) -> BackendKind {
-        BackendKind::Vulkan
-    }
-
     fn capabilities(&self) -> &BackendCapabilities {
         &self.caps
     }

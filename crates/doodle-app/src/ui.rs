@@ -239,8 +239,6 @@ enum Icon {
     EyeOff,
     Plus,
     Minus,
-    Swap,
-    Trash,
     ChevronRight,
     Ruler,
     Fullscreen,
@@ -378,19 +376,6 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egu
         }
         Icon::Minus => {
             line(&[(-0.62, 0.0), (0.62, 0.0)]);
-        }
-        Icon::Swap => {
-            line(&[(-0.65, -0.25), (0.65, -0.25)]);
-            line(&[(0.3, -0.56), (0.65, -0.25), (0.3, 0.06)]);
-            line(&[(0.65, 0.25), (-0.65, 0.25)]);
-            line(&[(-0.3, 0.56), (-0.65, 0.25), (-0.3, -0.06)]);
-        }
-        Icon::Trash => {
-            line(&[(-0.66, -0.45), (0.66, -0.45)]);
-            closed(&[(-0.26, -0.45), (-0.2, -0.7), (0.2, -0.7), (0.26, -0.45)]);
-            closed(&[(-0.5, -0.45), (-0.42, 0.7), (0.42, 0.7), (0.5, -0.45)]);
-            line(&[(-0.16, -0.16), (-0.12, 0.46)]);
-            line(&[(0.16, -0.16), (0.12, 0.46)]);
         }
         Icon::ChevronRight => {
             line(&[(-0.25, -0.6), (0.35, 0.0), (-0.25, 0.6)]);
@@ -662,14 +647,6 @@ fn m3_button_sized(
         fg,
     );
     resp
-}
-
-fn m3_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool) -> egui::Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), pal_on_surf());
-    let w = (galley.size().x + 30.0).ceil();
-    m3_button_sized(ui, label, kind, enabled, egui::vec2(w, 36.0), 13.0)
 }
 
 fn m3_small_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool) -> egui::Response {
@@ -2958,22 +2935,41 @@ enum GalleryAction {
     Export(String),
 }
 
+#[derive(Clone)]
+struct GalleryRowData {
+    id: String,
+    name: String,
+    meta: String,
+    thumb: Option<egui::TextureId>,
+    thumb_dims: Option<(f32, f32)>,
+    current: bool,
+    expanded: bool,
+}
+
 fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
     if m3_button_sized(
         ui,
         "Create new canvas",
         BtnKind::Filled,
         true,
-        egui::vec2(ui.available_width(), 40.0),
-        13.0,
+        egui::vec2(ui.available_width(), 42.0),
+        13.5,
     )
     .clicked()
     {
         app.open_dialog(Dialog::NewCanvas);
         return;
     }
-    ui.add_space(8.0);
-    section_label(ui, &format!("Saved projects ({})", app.gallery.len()));
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("Saved projects ({})", app.gallery.len()))
+                .size(12.5)
+                .strong()
+                .color(pal_on_surf()),
+        );
+    });
+    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (mode, label) in [
@@ -2987,198 +2983,408 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             }
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     let mut action: Option<GalleryAction> = None;
-    if let Some(target) = app.rename_target.clone() {
-        card(ui, |ui| {
-            ui.label(egui::RichText::new(format!("Rename: {}", truncate(&target, 24))).size(12.0).strong().color(pal_primary()));
-            ui.label(egui::RichText::new(format!("Name: {}", app.rename_buf)).size(16.0).color(pal_on_surf()));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-                for ch in " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".chars() {
-                    let label = if ch == ' ' { "Sp".to_string() } else { ch.to_string() };
-                    if m3_small_button(ui, &label, BtnKind::Tonal, app.rename_buf.len() < 48).clicked() {
-                        app.rename_buf.push(ch);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if m3_small_button(ui, "Del", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
-                    app.rename_buf.pop();
-                }
-                if m3_small_button(ui, "Clear", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
-                    app.rename_buf.clear();
-                }
-                if m3_small_button(ui, "Save", BtnKind::Filled, !app.rename_buf.trim().is_empty()).clicked() {
-                    action = Some(GalleryAction::ConfirmRename(target.clone()));
-                }
-                if m3_small_button(ui, "Cancel", BtnKind::Outlined, true).clicked() {
-                    action = Some(GalleryAction::CancelRename);
-                }
-            });
-        });
-    }
-    let pages = app.gallery_pages();
-    if pages > 1 {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if m3_small_button(ui, "Prev", BtnKind::Outlined, app.gallery_page > 0).clicked() {
-                app.gallery_page = app.gallery_page.saturating_sub(1);
-            }
-            ui.label(egui::RichText::new(format!("Page {}/{}", app.gallery_page + 1, pages)).size(12.0).color(pal_on_surf_var()));
-            if m3_small_button(ui, "Next", BtnKind::Outlined, app.gallery_page + 1 < pages).clicked() {
-                app.gallery_page = (app.gallery_page + 1).min(pages - 1);
-            }
-        });
-        ui.add_space(4.0);
-    }
+    let mut focus_click: Option<Option<String>> = None;
+
     if app.gallery.is_empty() {
         card(ui, |ui| {
             hint_text(ui, "No saved projects yet. Create your first canvas to see it here.");
         });
     } else {
-        let avail = ui.available_width().max(200.0);
-        let card_w = ((avail - 8.0) * 0.5).max(128.0);
-        let start = app.gallery_page * GALLERY_PAGE_SIZE;
-        let end = (start + GALLERY_PAGE_SIZE).min(app.gallery.len());
-        egui::Grid::new("gallery_grid")
-            .num_columns(2)
-            .spacing(egui::vec2(8.0, 8.0))
-            .show(ui, |ui| {
-                for idx in start..end {
-                    let ctx = ui.ctx().clone();
-                    app.ensure_gallery_thumb(&ctx, idx);
-                    let entry = &app.gallery[idx];
-                    let id = entry.info.id.clone();
-                    let dims = format!("{} x {}  /  {} layers", entry.info.meta.width, entry.info.meta.height, entry.info.meta.layers.len());
-                    let thumb_id = entry.thumb.as_ref().map(|t| t.id());
-                    let is_current = id == app.project_id;
-                    let confirming = app.confirm_delete.as_deref() == Some(id.as_str());
-                    let mut card_action: Option<GalleryAction> = None;
-                    ui.vertical(|ui| {
-                        ui.set_width(card_w);
-                        card(ui, |ui| {
-                            let thumb_size = egui::vec2(ui.available_width(), (card_w * 0.55).clamp(64.0, 100.0));
-                            let (thumb_rect, thumb_resp) = ui.allocate_exact_size(thumb_size, egui::Sense::click());
-                            let p = ui.painter();
-                            p.rect_filled(thumb_rect, egui::CornerRadius::same(10), pal_surf_low());
-                            paint_checker(p, thumb_rect.shrink(1.0), 7.0);
-                            if let Some(tid) = thumb_id {
-                                p.image(tid, thumb_rect.shrink(1.0), uv_rect(), egui::Color32::WHITE);
-                            }
-                            p.rect_stroke(
-                                thumb_rect,
-                                egui::CornerRadius::same(10),
-                                egui::Stroke::new(1.0_f32, if is_current { pal_primary() } else { pal_outline_var() }),
-                                egui::StrokeKind::Inside,
-                            );
-                            if thumb_resp.clicked() {
-                                card_action = Some(GalleryAction::Open(id.clone()));
-                            }
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(truncate(entry.info.display_name(), if is_current { 18 } else { 22 }))
-                                    .size(11.5)
-                                    .strong()
-                                    .color(if is_current { pal_primary() } else { pal_on_surf() }),
-                            );
-                            ui.label(egui::RichText::new(dims).size(9.5).color(pal_on_surf_var()));
-                            ui.add_space(6.0);
-                            if confirming {
-                                ui.label(egui::RichText::new("Delete this project?").size(10.0).color(pal_error()));
-                                ui.add_space(2.0);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if m3_small_button(ui, "Delete", BtnKind::Danger, true).clicked() {
-                                        card_action = Some(GalleryAction::ConfirmDelete(id.clone()));
-                                    }
-                                    if m3_small_button(ui, "Cancel", BtnKind::Outlined, true).clicked() {
-                                        card_action = Some(GalleryAction::CancelConfirm);
-                                    }
-                                });
-                            } else {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                                    if m3_small_button(ui, "Open", BtnKind::Tonal, true).clicked() {
-                                        card_action = Some(GalleryAction::Open(id.clone()));
-                                    }
-                                    if m3_small_button(ui, "Export", BtnKind::Tonal, true).clicked() {
-                                        card_action = Some(GalleryAction::Export(id.clone()));
-                                    }
-                                    if m3_small_button(ui, "Rename", BtnKind::Outlined, true).clicked() {
-                                        card_action = Some(GalleryAction::AskRename(id.clone()));
-                                    }
-                                    if m3_small_button(ui, "Copy", BtnKind::Outlined, true).clicked() {
-                                        card_action = Some(GalleryAction::Duplicate(id.clone()));
-                                    }
-                                    if m3_small_button(ui, "Delete", BtnKind::Outlined, true).clicked() {
-                                        card_action = Some(GalleryAction::AskDelete(id.clone()));
-                                    }
-                                });
-                            }
-                        });
-                    });
-                    if let Some(a) = card_action {
-                        action = Some(a);
-                    }
+        let pages = app.gallery_pages();
+        if pages > 1 {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if m3_small_button(ui, "Prev", BtnKind::Outlined, app.gallery_page > 0).clicked() {
+                    app.gallery_page = app.gallery_page.saturating_sub(1);
+                    focus_click = Some(None);
+                }
+                ui.label(
+                    egui::RichText::new(format!("Page {}/{}", app.gallery_page + 1, pages))
+                        .size(12.0)
+                        .color(pal_on_surf_var()),
+                );
+                if m3_small_button(ui, "Next", BtnKind::Outlined, app.gallery_page + 1 < pages).clicked() {
+                    app.gallery_page = (app.gallery_page + 1).min(pages - 1);
+                    focus_click = Some(None);
                 }
             });
-        match action {
-            Some(GalleryAction::Open(id)) => {
-                app.confirm_delete = None;
-                app.open_project(id);
-                if app.dialog == Dialog::None {
-                    return;
-                }
+            ui.add_space(8.0);
+        }
+
+        let ctx = ui.ctx().clone();
+        let start = app.gallery_page * GALLERY_PAGE_SIZE;
+        let end = (start + GALLERY_PAGE_SIZE).min(app.gallery.len());
+        let mut rows: Vec<GalleryRowData> = Vec::with_capacity(end.saturating_sub(start));
+        for idx in start..end {
+            app.ensure_gallery_thumb(&ctx, idx);
+            let entry = &app.gallery[idx];
+            let id = entry.info.id.clone();
+            let has_vector = entry.info.meta.layers.iter().any(|l| l.vectors.is_some());
+            let mut meta = format!(
+                "{} x {}  /  {} layer{}",
+                entry.info.meta.width,
+                entry.info.meta.height,
+                entry.info.meta.layers.len(),
+                if entry.info.meta.layers.len() == 1 { "" } else { "s" }
+            );
+            if has_vector {
+                meta.push_str("  /  Vector");
             }
-            Some(GalleryAction::AskDelete(id)) => {
-                app.confirm_delete = Some(id);
+            let current = !app.project_id.is_empty() && app.project_id == id;
+            if current {
+                meta.push_str("  /  Open");
             }
-            Some(GalleryAction::ConfirmDelete(id)) => {
-                app.delete_gallery_project(&id);
-                if app.dialog == Dialog::None {
-                    return;
-                }
+            rows.push(GalleryRowData {
+                expanded: app.gallery_focus.as_deref() == Some(id.as_str()),
+                id,
+                name: entry.info.display_name().to_string(),
+                meta,
+                thumb: entry.thumb.as_ref().map(|t| t.id()),
+                thumb_dims: entry
+                    .info
+                    .thumbnail
+                    .as_ref()
+                    .map(|t| (t.width as f32, t.height as f32)),
+                current,
+            });
+        }
+
+        let avail = ui.available_width().max(200.0);
+        for row in &rows {
+            let row_h = 84.0;
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(avail, row_h), egui::Sense::click());
+            let more_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 26.0, rect.center().y),
+                egui::vec2(38.0, 38.0),
+            );
+            let more_resp = ui.interact(
+                more_rect,
+                ui.id().with(("gallery_more", row.id.as_str())),
+                egui::Sense::click(),
+            );
+            let hovered = resp.hovered();
+            let pressed = resp.is_pointer_button_down_on();
+            let p = ui.painter();
+            let bg = if row.expanded {
+                mix(pal_surface(), pal_primary(), 0.07)
+            } else if pressed {
+                pal_surf_high()
+            } else if hovered {
+                pal_surf_cont()
+            } else {
+                pal_surface()
+            };
+            p.rect_filled(rect, egui::CornerRadius::same(20), bg);
+            p.rect_stroke(
+                rect,
+                egui::CornerRadius::same(20),
+                egui::Stroke::new(
+                    if row.expanded || row.current { 1.4_f32 } else { 1.0_f32 },
+                    if row.expanded {
+                        pal_primary()
+                    } else if row.current {
+                        mix(pal_primary(), pal_outline_var(), 0.45)
+                    } else if hovered {
+                        pal_outline()
+                    } else {
+                        pal_outline_var()
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            let thumb_rect = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
+                egui::vec2(68.0, 68.0),
+            );
+            p.rect_filled(thumb_rect, egui::CornerRadius::same(12), pal_surf_cont());
+            paint_checker(p, thumb_rect, 6.0);
+            if let (Some(tid), Some((tw, th))) = (row.thumb, row.thumb_dims) {
+                p.image(
+                    tid,
+                    thumb_rect,
+                    cover_uv(thumb_rect.width(), thumb_rect.height(), tw, th),
+                    egui::Color32::WHITE,
+                );
             }
-            Some(GalleryAction::CancelConfirm) => {
-                app.confirm_delete = None;
+            p.rect_stroke(
+                thumb_rect,
+                egui::CornerRadius::same(12),
+                egui::Stroke::new(1.0_f32, pal_outline_var()),
+                egui::StrokeKind::Inside,
+            );
+            let text_left = thumb_rect.right() + 12.0;
+            let text_right = more_rect.left() - 6.0;
+            let max_chars = (((text_right - text_left) / 7.4) as usize).clamp(10, 30);
+            p.text(
+                egui::pos2(text_left, rect.center().y - 11.0),
+                egui::Align2::LEFT_CENTER,
+                truncate(&row.name, max_chars),
+                egui::FontId::proportional(13.5),
+                if row.current { pal_primary() } else { pal_on_surf() },
+            );
+            p.text(
+                egui::pos2(text_left, rect.center().y + 9.0),
+                egui::Align2::LEFT_CENTER,
+                truncate(&row.meta, max_chars + 8),
+                egui::FontId::proportional(9.8),
+                pal_on_surf_var(),
+            );
+            if row.expanded {
+                p.rect_filled(more_rect, egui::CornerRadius::same(12), pal_primary_cont());
+            } else if more_resp.hovered() {
+                p.rect_filled(more_rect, egui::CornerRadius::same(12), pal_surf_high());
             }
-            Some(GalleryAction::AskRename(id)) => {
-                app.rename_target = Some(id);
-                app.rename_buf = app
-                    .gallery
-                    .iter()
-                    .find(|g| g.info.id == app.rename_target.as_deref().unwrap_or(""))
-                    .map(|g| g.info.display_name().to_string())
-                    .unwrap_or_default();
+            draw_icon(
+                p,
+                Icon::More,
+                more_rect.center(),
+                18.0,
+                if row.expanded {
+                    pal_on_primary_cont()
+                } else {
+                    pal_on_surf_var()
+                },
+            );
+            if more_resp.clicked() {
+                focus_click = Some(if row.expanded { None } else { Some(row.id.clone()) });
+            } else if resp.clicked() {
+                action = Some(GalleryAction::Open(row.id.clone()));
             }
-            Some(GalleryAction::ConfirmRename(id)) => {
-                let name = app.rename_buf.clone();
-                app.rename_gallery_project(&id, &name);
+
+            if row.expanded {
+                ui.add_space(6.0);
+                egui::Frame::NONE
+                    .fill(pal_surface())
+                    .stroke(egui::Stroke::new(1.0_f32, pal_outline_var()))
+                    .corner_radius(egui::CornerRadius::same(18))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            if m3_small_button(ui, "Open", BtnKind::Filled, true).clicked() {
+                                action = Some(GalleryAction::Open(row.id.clone()));
+                            }
+                            if m3_small_button(ui, "Export", BtnKind::Tonal, true).clicked() {
+                                action = Some(GalleryAction::Export(row.id.clone()));
+                            }
+                            if m3_small_button(ui, "Rename", BtnKind::Outlined, true).clicked() {
+                                action = Some(GalleryAction::AskRename(row.id.clone()));
+                            }
+                            if m3_small_button(ui, "Copy", BtnKind::Outlined, true).clicked() {
+                                action = Some(GalleryAction::Duplicate(row.id.clone()));
+                            }
+                            if m3_small_button(ui, "Delete", BtnKind::Danger, true).clicked() {
+                                action = Some(GalleryAction::AskDelete(row.id.clone()));
+                            }
+                        });
+                        if app.confirm_delete.as_deref() == Some(row.id.as_str()) {
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new("Delete this project permanently? This cannot be undone.")
+                                    .size(11.5)
+                                    .color(pal_error()),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if m3_small_button(ui, "Delete", BtnKind::Danger, true).clicked() {
+                                    action = Some(GalleryAction::ConfirmDelete(row.id.clone()));
+                                }
+                                if m3_small_button(ui, "Keep", BtnKind::Outlined, true).clicked() {
+                                    action = Some(GalleryAction::CancelConfirm);
+                                }
+                            });
+                        }
+                        if app.rename_target.as_deref() == Some(row.id.as_str()) {
+                            ui.add_space(8.0);
+                            rename_editor(ui, app, &row.id, &mut action);
+                        }
+                    });
+                ui.add_space(4.0);
             }
-            Some(GalleryAction::CancelRename) => {
-                app.rename_target = None;
-                app.rename_buf.clear();
-            }
-            Some(GalleryAction::Duplicate(id)) => {
-                app.duplicate_gallery_project(&id);
-            }
-            Some(GalleryAction::Export(id)) => {
-                app.confirm_delete = None;
-                app.open_project(id);
-                if app.dialog == Dialog::None {
-                    app.open_export(false);
-                    return;
-                }
-            }
-            None => {}
+            ui.add_space(8.0);
         }
     }
-    ui.add_space(8.0);
-    if m3_button_sized(ui, "Close", BtnKind::Outlined, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
+
+    if let Some(focus) = focus_click {
+        app.gallery_focus = focus;
+        app.rename_target = None;
+        app.rename_buf.clear();
+        app.rename_upper = false;
+        app.confirm_delete = None;
+    }
+    match action {
+        Some(GalleryAction::Open(id)) => {
+            app.confirm_delete = None;
+            app.open_project(id);
+            if app.screen == Screen::Canvas {
+                return;
+            }
+        }
+        Some(GalleryAction::AskDelete(id)) => {
+            app.confirm_delete = Some(id.clone());
+            app.rename_target = None;
+            app.rename_buf.clear();
+            app.rename_upper = false;
+            app.gallery_focus = Some(id);
+        }
+        Some(GalleryAction::ConfirmDelete(id)) => {
+            app.delete_gallery_project(&id);
+            if app.dialog == Dialog::None {
+                return;
+            }
+        }
+        Some(GalleryAction::CancelConfirm) => {
+            app.confirm_delete = None;
+        }
+        Some(GalleryAction::AskRename(id)) => {
+            app.rename_target = Some(id.clone());
+            app.rename_buf = app
+                .gallery
+                .iter()
+                .find(|g| g.info.id == id)
+                .map(|g| g.info.display_name().to_string())
+                .unwrap_or_default();
+            app.rename_upper = false;
+            app.confirm_delete = None;
+            app.gallery_focus = Some(id);
+        }
+        Some(GalleryAction::ConfirmRename(id)) => {
+            let name = app.rename_buf.clone();
+            app.rename_gallery_project(&id, &name);
+        }
+        Some(GalleryAction::CancelRename) => {
+            app.rename_target = None;
+            app.rename_buf.clear();
+            app.rename_upper = false;
+        }
+        Some(GalleryAction::Duplicate(id)) => {
+            app.duplicate_gallery_project(&id);
+        }
+        Some(GalleryAction::Export(id)) => {
+            app.confirm_delete = None;
+            app.open_project(id);
+            if app.screen == Screen::Canvas {
+                app.open_export(false);
+                return;
+            }
+        }
+        None => {}
+    }
+    ui.add_space(4.0);
+    if m3_button_sized(
+        ui,
+        "Close",
+        BtnKind::Outlined,
+        true,
+        egui::vec2(ui.available_width(), 40.0),
+        13.0,
+    )
+    .clicked()
+    {
         app.close_dialog();
     }
+}
+
+fn rename_editor(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    id: &str,
+    action: &mut Option<GalleryAction>,
+) {
+    ui.label(
+        egui::RichText::new("Project name")
+            .size(11.5)
+            .strong()
+            .color(pal_on_surf()),
+    );
+    ui.add_space(3.0);
+    ui.add(
+        egui::TextEdit::singleline(&mut app.rename_buf)
+            .desired_width(ui.available_width())
+            .char_limit(48)
+            .hint_text("Enter a project name"),
+    );
+    ui.add_space(5.0);
+    let rows: [&str; 4] = if app.rename_upper {
+        ["1234567890", "QWERTYUIOP", "ASDFGHJKL-_", "ZXCVBNM.,!?"]
+    } else {
+        ["1234567890", "qwertyuiop", "asdfghjkl-_", "zxcvbnm.,!?"]
+    };
+    for row in rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let kw = ((ui.available_width() - 9.0 * 3.0) / 10.0).clamp(16.0, 38.0);
+            for ch_key in row.chars() {
+                let lbl = ch_key.to_string();
+                if m3_button_sized(
+                    ui,
+                    &lbl,
+                    BtnKind::Tonal,
+                    true,
+                    egui::vec2(kw, 30.0),
+                    11.0,
+                )
+                .clicked()
+                    && app.rename_buf.chars().count() < 48
+                {
+                    app.rename_buf.push(ch_key);
+                }
+            }
+        });
+        ui.add_space(3.0);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        if chip(ui, if app.rename_upper { "ABC" } else { "abc" }, app.rename_upper, true).clicked() {
+            app.rename_upper = !app.rename_upper;
+        }
+        if m3_small_button(ui, "Space", BtnKind::Outlined, true).clicked()
+            && app.rename_buf.chars().count() < 48
+            && !app.rename_buf.ends_with(' ')
+        {
+            app.rename_buf.push(' ');
+        }
+        if m3_small_button(ui, "Del", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
+            app.rename_buf.pop();
+        }
+        if m3_small_button(ui, "Clear", BtnKind::Outlined, !app.rename_buf.is_empty()).clicked() {
+            app.rename_buf.clear();
+        }
+    });
+    ui.add_space(6.0);
+    let half = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_button_sized(
+            ui,
+            "Cancel",
+            BtnKind::Outlined,
+            true,
+            egui::vec2(half, 34.0),
+            12.0,
+        )
+        .clicked()
+        {
+            *action = Some(GalleryAction::CancelRename);
+        }
+        if m3_button_sized(
+            ui,
+            "Save name",
+            BtnKind::Filled,
+            !app.rename_buf.trim().is_empty(),
+            egui::vec2(ui.available_width(), 34.0),
+            12.0,
+        )
+        .clicked()
+        {
+            *action = Some(GalleryAction::ConfirmRename(id.to_string()));
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -4227,26 +4433,36 @@ fn help_section(ui: &mut egui::Ui, title: &str, lines: &[&str]) {
 }
 
 fn help_dialog(ui: &mut egui::Ui, app: &mut App) {
+    help_section(ui, "Home and canvases", &[
+        "- My Gallery opens first: pick a recent artwork or start a new canvas.",
+        "- Quick presets start a portrait, square or landscape canvas.",
+        "- Project Manager opens, renames, duplicates, exports or deletes artwork.",
+        "- Tap Home in the canvas top bar to return to your gallery.",
+    ]);
     help_section(ui, "Canvas gestures", &[
         "- One finger uses the selected tool.",
         "- Two fingers: pinch zoom, twist rotate, drag pan.",
         "- A second finger cancels the current stroke and transforms.",
-        "- Back closes a dialog, else resets the view.",
+        "- Two-finger tap undoes and three-finger tap redoes.",
+        "- Back closes a dialog, returns Home from the canvas, or resets the view.",
     ]);
     help_section(ui, "Tools", &[
-        "16 brushes, 3 eraser/smudge/blur tools, bucket, gradient,",
-        "eyedropper, move, rectangle/lasso select and magic wand.",
-        "Drag the bottom sliders for quick size and opacity edits.",
+        "- 16 brushes, eraser, smudge and blur; bucket fill, gradient and picker.",
+        "- Shapes: line, rectangle and ellipse; Vector keeps editable elements.",
+        "- Text adds multi-line vector lettering; Move repositions a layer.",
+        "- Select uses rectangle, lasso and magic wand with add/subtract modes.",
+        "- Drag the bottom sliders for quick size and opacity edits.",
     ]);
-    help_section(ui, "Layers and color", &[
-        "Opacity, 18 blend modes, visibility, alpha lock and clipping.",
-        "Flip, merge down, merge visible and layer thumbnails.",
-        "Tap the color chips to open the HSV picker and palette.",
+    help_section(ui, "Layers, color and extras", &[
+        "- Opacity, 18 blend modes, visibility, alpha lock and clipping.",
+        "- Flip, merge down, merge visible and layer thumbnails.",
+        "- Tap the color chips to open the HSV picker and palette.",
+        "- More opens rulers, transforms, comic panels, materials, playback and import.",
     ]);
-    help_section(ui, "Projects", &[
-        "Save, export PNG/JPEG, gallery, canvas presets and backgrounds.",
-        "Filters preview live; Apply commits, Cancel reverts.",
-        "Projects autosave on pause and project switches.",
+    help_section(ui, "Projects and export", &[
+        "- Save, export PNG/JPEG, resize and trim from the Studio menu.",
+        "- Filters preview live; Apply commits and Cancel reverts.",
+        "- Saved artwork autosaves on pause and before project switches.",
     ]);
     if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
         app.close_dialog();

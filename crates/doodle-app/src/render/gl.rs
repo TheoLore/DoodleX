@@ -238,7 +238,7 @@ pub struct GlBackend {
     canvas_prog: CanvasProgram,
     egui_prog: EguiProgram,
     quad_vao: glow::VertexArray,
-    quad_vbo: glow::Buffer,
+    _quad_vbo: glow::Buffer,
     ui_vao: glow::VertexArray,
     ui_vbo: glow::Buffer,
     canvas_tex: glow::Texture,
@@ -344,7 +344,7 @@ impl GlBackend {
                 canvas_prog,
                 egui_prog,
                 quad_vao,
-                quad_vbo,
+                _quad_vbo: quad_vbo,
                 ui_vao,
                 ui_vbo,
                 canvas_tex,
@@ -677,10 +677,6 @@ impl GlBackend {
 }
 
 impl Renderer for GlBackend {
-    fn kind(&self) -> BackendKind {
-        BackendKind::Gles3
-    }
-
     fn capabilities(&self) -> &BackendCapabilities {
         &self.caps
     }
