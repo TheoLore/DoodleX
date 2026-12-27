@@ -310,6 +310,7 @@ pub enum Dialog {
     None,
     Menu,
     Gallery,
+    NewCanvas,
     Layers,
     Color,
     Brush,
@@ -332,6 +333,12 @@ pub enum Dialog {
 pub enum DialogAction {
     Apply,
     Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Canvas,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -410,6 +417,7 @@ pub struct App {
     pub canvas: Canvas,
     pub history: History,
     pub project_id: String,
+    pub screen: Screen,
     pub projects_dir: PathBuf,
     pub export_dir: PathBuf,
     pub import_dir: PathBuf,
@@ -608,6 +616,11 @@ impl App {
                 self.ref_dirty = false;
                 self.show_reference = true;
                 self.dialog = Dialog::None;
+                if self.project_id.is_empty() {
+                    self.create_project(1080, 1920);
+                } else {
+                    self.screen = Screen::Canvas;
+                }
                 self.notify("Reference image loaded");
             }
             Err(e) => self.notify(format!("Reference failed: {e}")),
@@ -793,31 +806,8 @@ impl App {
         let loaded_settings = load_settings(&settings_path);
         let recovered = recover_projects(&projects_dir);
 
-        let now = now_ms();
-        let mut canvas: Option<Canvas> = None;
-        let mut project_id = String::new();
-        for info in list_projects(&projects_dir) {
-            if let Ok(c) = load_project(&projects_dir, &info.id) {
-                canvas = Some(c);
-                project_id = info.id;
-                break;
-            }
-        }
-        let canvas = match canvas {
-            Some(c) => c,
-            None => {
-                let mut id = new_project_id(now);
-                let mut n = 1u64;
-                while project_exists(&projects_dir, &id) {
-                    id = format!("p_{}_{}", now, n);
-                    n += 1;
-                }
-                let mut c = blank_canvas(1080, 1920);
-                let _ = save_project(&projects_dir, &id, &mut c, now);
-                project_id = id;
-                c
-            }
-        };
+        let canvas = blank_canvas(1080, 1920);
+        let project_id = String::new();
 
         let primary = Color::BLACK;
         let secondary = Color::WHITE;
@@ -839,10 +829,11 @@ impl App {
             )
         };
 
-        Self {
+        let mut app = Self {
             canvas,
             history: History::new(),
             project_id,
+            screen: Screen::Home,
             projects_dir,
             export_dir,
             import_dir,
@@ -958,7 +949,9 @@ impl App {
             material_new_layer: true,
             egui_events: Vec::new(),
             touch: TouchState::default(),
-        }
+        };
+        app.reload_gallery();
+        app
     }
 
     // ------------------------------------------------------------------
@@ -1022,6 +1015,9 @@ impl App {
     }
 
     pub fn save_now(&mut self, announce: bool) {
+        if self.project_id.is_empty() {
+            return;
+        }
         if !self.dirty && !announce {
             return;
         }
@@ -1047,7 +1043,7 @@ impl App {
     }
 
     pub fn maybe_autosave(&mut self) {
-        if !self.settings_autosave || !self.dirty || self.canvas.edit_active() {
+        if self.project_id.is_empty() || !self.settings_autosave || !self.dirty || self.canvas.edit_active() {
             return;
         }
         if matches!(self.dialog, Dialog::Filters | Dialog::Transform) {
@@ -1128,6 +1124,7 @@ impl App {
     pub fn install_canvas(&mut self, canvas: Canvas, id: String) {
         self.canvas = canvas;
         self.project_id = id;
+        self.screen = Screen::Canvas;
         self.history.clear();
         self.dialog = Dialog::None;
         self.view = ViewState::default();
@@ -1161,6 +1158,29 @@ impl App {
         self.touch.reset();
     }
 
+    pub fn go_home(&mut self) {
+        if self.dialog == Dialog::Filters {
+            self.cancel_filter_preview();
+        }
+        if self.dialog == Dialog::Transform {
+            self.cancel_transform();
+        }
+        if !self.project_id.is_empty() {
+            self.save_now(false);
+        }
+        self.fullscreen = false;
+        self.dialog = Dialog::None;
+        self.touch.reset();
+        self.screen = Screen::Home;
+        self.reload_gallery();
+        self.gallery_page = 0;
+    }
+
+    pub fn enter_canvas(&mut self) {
+        self.screen = Screen::Canvas;
+        self.dialog = Dialog::None;
+    }
+
     pub fn create_project(&mut self, w: u32, h: u32) {
         if self.dialog == Dialog::Filters {
             self.cancel_filter_preview();
@@ -1188,8 +1208,8 @@ impl App {
         if self.dialog == Dialog::Filters {
             self.cancel_filter_preview();
         }
-        if id == self.project_id {
-            self.dialog = Dialog::None;
+        if id == self.project_id && !id.is_empty() {
+            self.enter_canvas();
             return;
         }
         self.save_now(false);
@@ -1204,6 +1224,8 @@ impl App {
 
     pub fn delete_gallery_project(&mut self, id: &str) {
         let current = self.project_id == id;
+        let screen_before = self.screen;
+        let dialog_before = self.dialog;
         if current {
             self.dirty = false;
             if self.dialog == Dialog::Filters {
@@ -1215,22 +1237,13 @@ impl App {
             self.notify(format!("Delete failed: {e}"));
             return;
         }
+        if current {
+            self.install_canvas(blank_canvas(1080, 1920), String::new());
+            self.screen = screen_before;
+            self.dialog = if dialog_before == Dialog::Gallery { Dialog::Gallery } else { Dialog::None };
+        }
         self.reload_gallery();
         self.confirm_delete = None;
-        if current {
-            if let Some(next) = self.gallery.first().map(|g| g.info.id.clone()) {
-                match load_project(&self.projects_dir, &next) {
-                    Ok(canvas) => self.install_canvas(canvas, next),
-                    Err(_) => {
-                        self.dirty = false;
-                        self.create_project(self.new_w, self.new_h);
-                    }
-                }
-            } else {
-                self.dirty = false;
-                self.create_project(self.new_w, self.new_h);
-            }
-        }
         self.notify("Project deleted");
     }
 
@@ -1348,6 +1361,9 @@ impl App {
         let name = file.name.clone();
         match import_image_file(&file.path) {
             Ok((w, h, pixels)) => {
+                if self.project_id.is_empty() {
+                    self.create_project(w.clamp(64, 4096), h.clamp(64, 4096));
+                }
                 let fitted = fit_center_rgba(&pixels, w, h, self.canvas.width, self.canvas.height);
                 let before = self.canvas.snapshot();
                 match self
@@ -1361,6 +1377,7 @@ impl App {
                             .push(HistoryEntry::Structural { before, after });
                         self.mark_dirty();
                         self.dialog = Dialog::None;
+                        self.screen = Screen::Canvas;
                         self.notify(format!("Imported {name}"));
                     }
                     Err(e) => self.notify(format!("Import failed: {e}")),

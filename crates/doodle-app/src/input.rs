@@ -8,7 +8,7 @@ use doodle_core::shape::{draw_shape, ShapeKind};
 use doodle_core::vector::VectorKind;
 use doodle_core::tools;
 
-use crate::state::{App, Dialog, Tool};
+use crate::state::{App, Dialog, Screen, Tool};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TouchMode {
@@ -223,7 +223,8 @@ impl App {
                     let ref_hit = self.show_reference
                         && self.dialog == Dialog::None
                         && rect_contains(self.ref_rect(), pt);
-                    let outside = self.dialog != Dialog::None
+                    let outside = self.screen == Screen::Home
+                        || self.dialog != Dialog::None
                         || exit_hit
                         || ref_hit
                         || !self.transform().viewport_contains_pt(pt);
@@ -859,6 +860,8 @@ impl App {
                 if self.dialog != Dialog::None {
                     self.close_dialog();
                     true
+                } else if self.screen == Screen::Home {
+                    false
                 } else if self.fullscreen {
                     self.fullscreen = false;
                     true
@@ -873,7 +876,8 @@ impl App {
                     self.reset_view();
                     true
                 } else {
-                    false
+                    self.go_home();
+                    true
                 }
             }
             _ => false,

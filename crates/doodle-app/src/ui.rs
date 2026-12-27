@@ -13,7 +13,7 @@ use doodle_core::transform::TransformParams;
 
 use crate::input::TouchMode;
 use crate::state::{
-    App, CanvasBg, CanvasTransform, Dialog, DialogAction, Tool, ToolGroup,
+    App, CanvasBg, CanvasTransform, Dialog, DialogAction, Screen, Tool, ToolGroup,
     GALLERY_PAGE_SIZE, TOP_H,
 };
 
@@ -244,6 +244,8 @@ enum Icon {
     ChevronRight,
     Ruler,
     Fullscreen,
+    Settings,
+    Import,
 }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egui::Color32) {
@@ -405,6 +407,23 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, size: f32, color: egu
             line(&[(0.28, -0.72), (0.72, -0.72), (0.72, -0.28)]);
             line(&[(0.72, 0.28), (0.72, 0.72), (0.28, 0.72)]);
             line(&[(-0.28, 0.72), (-0.72, 0.72), (-0.72, 0.28)]);
+        }
+        Icon::Settings => {
+            p.circle_stroke(c, h * 0.36, st);
+            p.circle_filled(c, h * 0.12, color);
+            for i in 0..8 {
+                let a = i as f32 / 8.0 * std::f32::consts::TAU;
+                let d = [a.cos(), a.sin()];
+                p.line_segment(
+                    [pt(d[0] * 0.52, d[1] * 0.52), pt(d[0] * 0.82, d[1] * 0.82)],
+                    st,
+                );
+            }
+        }
+        Icon::Import => {
+            closed(&[(-0.78, -0.52), (0.78, -0.52), (0.78, 0.62), (-0.78, 0.62)]);
+            line(&[(-0.78, 0.26), (-0.34, -0.08), (0.04, 0.24), (0.36, -0.02), (0.78, 0.34)]);
+            p.circle_filled(pt(-0.42, -0.22), h * 0.13, color);
         }
     }
 }
@@ -1119,6 +1138,12 @@ fn set_visuals(ctx: &egui::Context, theme: ThemeMode) {
 pub fn show_ui(ctx: &egui::Context, app: &mut App) {
     set_palette_theme(app.settings_theme);
     set_visuals(ctx, app.settings_theme);
+    if app.screen == Screen::Home {
+        home_screen(ctx, app);
+        dialog_layer(ctx, app);
+        toast(ctx, app);
+        return;
+    }
     if !app.fullscreen {
         top_panel(ctx, app);
         bottom_panel(ctx, app);
@@ -1129,6 +1154,588 @@ pub fn show_ui(ctx: &egui::Context, app: &mut App) {
     }
     dialog_layer(ctx, app);
     toast(ctx, app);
+}
+
+#[derive(Clone)]
+enum HomeAction {
+    Open(String),
+    NewCanvas(u32, u32),
+    Manage,
+    Import,
+}
+
+fn home_screen(ctx: &egui::Context, app: &mut App) {
+    home_top_bar(ctx, app);
+    home_nav_bar(ctx, app);
+    let frame = egui::Frame::NONE
+        .fill(pal_bg())
+        .inner_margin(egui::Margin::same(0));
+    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("home_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 16,
+                        top: 8,
+                        bottom: 112,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        home_content(ui, app);
+                    });
+            });
+    });
+    home_fab(ctx, app);
+}
+
+fn home_top_bar(ctx: &egui::Context, app: &mut App) {
+    let frame = egui::Frame::NONE
+        .fill(pal_bg())
+        .inner_margin(egui::Margin::symmetric(16, 0));
+    egui::TopBottomPanel::top("home_top")
+        .exact_height(80.0)
+        .resizable(false)
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (logo_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(logo_rect, egui::CornerRadius::same(15), pal_primary_cont());
+                draw_icon(p, Icon::Brush, logo_rect.center(), 22.0, pal_on_primary_cont());
+                let text_w = (ui.available_width() - 106.0).max(70.0);
+                let (title_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(text_w, 48.0), egui::Sense::hover());
+                let p = ui.painter();
+                p.text(
+                    egui::pos2(title_rect.left() + 2.0, title_rect.center().y - 9.0),
+                    egui::Align2::LEFT_CENTER,
+                    "My Gallery",
+                    egui::FontId::proportional(23.0),
+                    pal_on_surf(),
+                );
+                let n = app.gallery.len();
+                let sub = if n == 0 {
+                    "Your creative studio".to_string()
+                } else {
+                    format!(
+                        "{} artwork{}  /  DoodleX Studio",
+                        n,
+                        if n == 1 { "" } else { "s" }
+                    )
+                };
+                p.text(
+                    egui::pos2(title_rect.left() + 2.0, title_rect.center().y + 12.0),
+                    egui::Align2::LEFT_CENTER,
+                    sub,
+                    egui::FontId::proportional(10.5),
+                    pal_on_surf_var(),
+                );
+                if icon_button(ui, Icon::Import, 40.0, false, true, None, "Import image").clicked() {
+                    app.open_dialog(Dialog::Import);
+                }
+                if icon_button(ui, Icon::Settings, 40.0, false, true, None, "Settings").clicked() {
+                    app.open_dialog(Dialog::Settings);
+                }
+            });
+        });
+}
+
+fn home_content(ui: &mut egui::Ui, app: &mut App) {
+    let mut action: Option<HomeAction> = None;
+    let count = app.gallery.len();
+    if count == 0 {
+        home_empty_hero(ui, app, &mut action);
+        ui.add_space(22.0);
+    }
+    home_section_title(ui, "Quick create", Some("Tap a format to start a canvas"));
+    home_quick_presets(ui, app, &mut action);
+    if count > 0 {
+        ui.add_space(24.0);
+        home_section_title(
+            ui,
+            "Recent artworks",
+            Some("Pick up where you left off"),
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if chip(ui, "Recent", true, true).clicked() {}
+            if m3_small_button(ui, "Manage", BtnKind::Text, true).clicked() {
+                action = Some(HomeAction::Manage);
+            }
+        });
+        ui.add_space(6.0);
+        let ctx = ui.ctx().clone();
+        let total = count.min(8);
+        let full = ui.available_width().max(200.0);
+        let gap = 12.0;
+        let cw = ((full - gap) * 0.5).max(120.0);
+        let mut idx = 0usize;
+        while idx < total {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for col in 0..2 {
+                    if idx + col < total {
+                        home_project_card(ui, app, &ctx, idx + col, cw, &mut action);
+                    }
+                }
+            });
+            idx += 2;
+            if idx < total {
+                ui.add_space(gap);
+            }
+        }
+        if count > total {
+            ui.add_space(8.0);
+            if m3_button_sized(
+                ui,
+                &format!("View all {} artworks", count),
+                BtnKind::Outlined,
+                true,
+                egui::vec2(ui.available_width(), 42.0),
+                13.0,
+            )
+            .clicked()
+            {
+                action = Some(HomeAction::Manage);
+            }
+        }
+    } else {
+        ui.add_space(20.0);
+        if m3_button_sized(
+            ui,
+            "Browse project manager",
+            BtnKind::Outlined,
+            true,
+            egui::vec2(ui.available_width(), 42.0),
+            13.0,
+        )
+        .clicked()
+        {
+            action = Some(HomeAction::Manage);
+        }
+    }
+    match action {
+        Some(HomeAction::Open(id)) => app.open_project(id),
+        Some(HomeAction::NewCanvas(w, h)) => {
+            app.new_w = w;
+            app.new_h = h;
+            app.open_dialog(Dialog::NewCanvas);
+        }
+        Some(HomeAction::Manage) => app.open_dialog(Dialog::Gallery),
+        Some(HomeAction::Import) => app.open_dialog(Dialog::Import),
+        None => {}
+    }
+}
+
+fn home_section_title(ui: &mut egui::Ui, title: &str, subtitle: Option<&str>) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(17.5)
+            .strong()
+            .color(pal_on_surf()),
+    );
+    if let Some(sub) = subtitle {
+        ui.label(
+            egui::RichText::new(sub)
+                .size(11.0)
+                .color(pal_on_surf_var()),
+        );
+    }
+}
+
+fn home_empty_hero(ui: &mut egui::Ui, _app: &mut App, action: &mut Option<HomeAction>) {
+    egui::Frame::NONE
+        .fill(pal_primary_cont())
+        .corner_radius(egui::CornerRadius::same(28))
+        .inner_margin(egui::Margin::same(20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let (art_rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::hover());
+            let p = ui.painter();
+            let c = egui::pos2(art_rect.right() - 42.0, art_rect.center().y);
+            p.circle_filled(c, 33.0, mix(pal_primary_cont(), pal_primary(), 0.38));
+            draw_icon(p, Icon::Brush, c, 32.0, pal_on_primary_cont());
+            p.circle_filled(egui::pos2(art_rect.left() + 18.0, art_rect.top() + 10.0), 6.0, pal_primary());
+            p.circle_stroke(
+                egui::pos2(art_rect.left() + 44.0, art_rect.bottom() - 8.0),
+                4.5,
+                egui::Stroke::new(1.6_f32, pal_primary()),
+            );
+            p.line_segment(
+                [
+                    egui::pos2(art_rect.left() + 78.0, art_rect.top() + 22.0),
+                    egui::pos2(art_rect.left() + 124.0, art_rect.top() + 22.0),
+                ],
+                egui::Stroke::new(2.0_f32, mix(pal_primary_cont(), pal_primary(), 0.55)),
+            );
+            p.line_segment(
+                [
+                    egui::pos2(art_rect.left() + 78.0, art_rect.top() + 34.0),
+                    egui::pos2(art_rect.left() + 108.0, art_rect.top() + 34.0),
+                ],
+                egui::Stroke::new(2.0_f32, mix(pal_primary_cont(), pal_primary(), 0.35)),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new("Start your next masterpiece")
+                    .size(22.0)
+                    .strong()
+                    .color(pal_on_primary_cont()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Sketch, paint, add vectors and export from one calm studio.")
+                    .size(12.0)
+                    .color(pal_on_primary_cont()),
+            );
+            ui.add_space(14.0);
+            if m3_button_sized(
+                ui,
+                "Create new canvas",
+                BtnKind::Filled,
+                true,
+                egui::vec2(ui.available_width(), 42.0),
+                13.5,
+            )
+            .clicked()
+            {
+                *action = Some(HomeAction::NewCanvas(1080, 1920));
+            }
+            ui.add_space(6.0);
+            if m3_button_sized(
+                ui,
+                "Import an image",
+                BtnKind::Outlined,
+                true,
+                egui::vec2(ui.available_width(), 40.0),
+                12.5,
+            )
+            .clicked()
+            {
+                *action = Some(HomeAction::Import);
+            }
+        });
+}
+
+fn home_quick_presets(ui: &mut egui::Ui, _app: &mut App, action: &mut Option<HomeAction>) {
+    let full = ui.available_width().max(180.0);
+    let gap = 10.0;
+    let cw = ((full - gap * 2.0) / 3.0).max(76.0);
+    let presets: [(u32, u32, &str, &str); 3] = [
+        (1080, 1920, "Portrait", "9:16"),
+        (2048, 2048, "Square", "1:1"),
+        (1920, 1080, "Landscape", "16:9"),
+    ];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (w, h, label, ratio) in presets {
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(cw, 112.0), egui::Sense::click());
+            let hovered = resp.hovered();
+            let pressed = resp.is_pointer_button_down_on();
+            let p = ui.painter();
+            let bg = if pressed {
+                pal_surf_high()
+            } else if hovered {
+                mix(pal_surface(), pal_primary(), 0.08)
+            } else {
+                pal_surface()
+            };
+            p.rect_filled(rect, egui::CornerRadius::same(20), bg);
+            p.rect_stroke(
+                rect,
+                egui::CornerRadius::same(20),
+                egui::Stroke::new(
+                    1.0_f32,
+                    if hovered { pal_primary() } else { pal_outline_var() },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            let aspect = w as f32 / h as f32;
+            let max_w = 30.0_f32;
+            let max_h = 36.0_f32;
+            let (pw, ph) = if aspect > max_w / max_h {
+                (max_w, max_w / aspect)
+            } else {
+                (max_h * aspect, max_h)
+            };
+            let page = egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.top() + 37.0),
+                egui::vec2(pw.max(16.0), ph.max(18.0)),
+            );
+            p.rect_filled(
+                page,
+                egui::CornerRadius::same(5),
+                if hovered { pal_primary_cont() } else { pal_surf_cont() },
+            );
+            p.rect_stroke(
+                page,
+                egui::CornerRadius::same(5),
+                egui::Stroke::new(
+                    1.4_f32,
+                    if hovered { pal_primary() } else { pal_outline() },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                egui::pos2(rect.center().x, rect.bottom() - 31.0),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(12.5),
+                pal_on_surf(),
+            );
+            p.text(
+                egui::pos2(rect.center().x, rect.bottom() - 15.0),
+                egui::Align2::CENTER_CENTER,
+                ratio,
+                egui::FontId::proportional(9.5),
+                pal_on_surf_var(),
+            );
+            if resp.clicked() {
+                *action = Some(HomeAction::NewCanvas(w, h));
+            }
+        }
+    });
+}
+
+fn cover_uv(rect_w: f32, rect_h: f32, img_w: f32, img_h: f32) -> egui::Rect {
+    if rect_w <= 0.0 || rect_h <= 0.0 || img_w <= 0.0 || img_h <= 0.0 {
+        return uv_rect();
+    }
+    let container_aspect = rect_w / rect_h;
+    let image_aspect = img_w / img_h;
+    if image_aspect > container_aspect {
+        let crop = container_aspect / image_aspect;
+        let margin = (1.0 - crop) * 0.5;
+        egui::Rect::from_min_max(egui::pos2(margin, 0.0), egui::pos2(1.0 - margin, 1.0))
+    } else {
+        let crop = image_aspect / container_aspect;
+        let margin = (1.0 - crop) * 0.5;
+        egui::Rect::from_min_max(egui::pos2(0.0, margin), egui::pos2(1.0, 1.0 - margin))
+    }
+}
+
+fn home_project_card(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    ctx: &egui::Context,
+    idx: usize,
+    w: f32,
+    action: &mut Option<HomeAction>,
+) {
+    app.ensure_gallery_thumb(ctx, idx);
+    let Some(entry) = app.gallery.get(idx) else {
+        return;
+    };
+    let id = entry.info.id.clone();
+    let name = truncate(entry.info.display_name(), if w < 170.0 { 16 } else { 22 });
+    let meta = format!(
+        "{} x {}  /  {} layer{}",
+        entry.info.meta.width,
+        entry.info.meta.height,
+        entry.info.meta.layers.len(),
+        if entry.info.meta.layers.len() == 1 { "" } else { "s" }
+    );
+    let thumb_id = entry.thumb.as_ref().map(|t| t.id());
+    let thumb_dims = entry
+        .info
+        .thumbnail
+        .as_ref()
+        .map(|t| (t.width as f32, t.height as f32));
+    let current = !app.project_id.is_empty() && app.project_id == id;
+    let thumb_h = (w * 0.86).clamp(96.0, 220.0);
+    let h = thumb_h + 54.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    let hovered = resp.hovered();
+    let pressed = resp.is_pointer_button_down_on();
+    let p = ui.painter();
+    let card_fill = if pressed {
+        pal_surf_cont()
+    } else if hovered {
+        mix(pal_surface(), pal_primary(), 0.08)
+    } else {
+        pal_surface()
+    };
+    p.rect_filled(rect, egui::CornerRadius::same(22), card_fill);
+    p.rect_stroke(
+        rect,
+        egui::CornerRadius::same(22),
+        egui::Stroke::new(
+            if current { 1.6_f32 } else { 1.0_f32 },
+            if current {
+                pal_primary()
+            } else if hovered {
+                pal_outline()
+            } else {
+                pal_outline_var()
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let thumb_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
+        egui::vec2(rect.width() - 16.0, thumb_h),
+    );
+    p.rect_filled(thumb_rect, egui::CornerRadius::same(16), pal_surf_cont());
+    paint_checker(p, thumb_rect, 6.0);
+    if let (Some(tid), Some((tw, th))) = (thumb_id, thumb_dims) {
+        p.image(
+            tid,
+            thumb_rect,
+            cover_uv(thumb_rect.width(), thumb_rect.height(), tw, th),
+            egui::Color32::WHITE,
+        );
+    }
+    p.rect_stroke(
+        thumb_rect,
+        egui::CornerRadius::same(16),
+        egui::Stroke::new(1.0_f32, pal_outline_var()),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        egui::pos2(rect.left() + 12.0, thumb_rect.bottom() + 15.0),
+        egui::Align2::LEFT_CENTER,
+        &name,
+        egui::FontId::proportional(13.0),
+        if current { pal_primary() } else { pal_on_surf() },
+    );
+    p.text(
+        egui::pos2(rect.left() + 12.0, thumb_rect.bottom() + 32.0),
+        egui::Align2::LEFT_CENTER,
+        &meta,
+        egui::FontId::proportional(9.5),
+        pal_on_surf_var(),
+    );
+    if resp.clicked() {
+        *action = Some(HomeAction::Open(id));
+    }
+}
+
+fn home_nav_bar(ctx: &egui::Context, app: &mut App) {
+    let frame = egui::Frame::NONE
+        .fill(pal_surface())
+        .inner_margin(egui::Margin::symmetric(8, 0));
+    let mut pending: Option<usize> = None;
+    egui::TopBottomPanel::bottom("home_nav")
+        .exact_height(76.0)
+        .resizable(false)
+        .frame(frame)
+        .show(ctx, |ui| {
+            let rect = ui.max_rect();
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.left(), rect.top() + 0.5),
+                    egui::pos2(rect.right(), rect.top() + 0.5),
+                ],
+                egui::Stroke::new(1.0_f32, pal_outline_var()),
+            );
+            let items: [(Icon, &str, bool); 3] = [
+                (Icon::Home, "Gallery", true),
+                (Icon::Import, "Import", false),
+                (Icon::Settings, "Settings", false),
+            ];
+            let w = rect.width() / 3.0;
+            for (i, (icon, label, active)) in items.iter().enumerate() {
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + i as f32 * w, rect.top()),
+                    egui::vec2(w, rect.height()),
+                );
+                let resp = ui.interact(r, ui.id().with(("home_nav", i)), egui::Sense::click());
+                let hovered = resp.hovered();
+                let p = ui.painter();
+                let indicator = egui::Rect::from_center_size(
+                    egui::pos2(r.center().x, r.top() + 27.0),
+                    egui::vec2(62.0, 32.0),
+                );
+                if *active {
+                    p.rect_filled(indicator, egui::CornerRadius::same(16), pal_primary_cont());
+                } else if hovered {
+                    p.rect_filled(indicator, egui::CornerRadius::same(16), pal_surf_cont());
+                }
+                draw_icon(
+                    p,
+                    *icon,
+                    indicator.center(),
+                    20.0,
+                    if *active {
+                        pal_on_primary_cont()
+                    } else {
+                        pal_on_surf_var()
+                    },
+                );
+                p.text(
+                    egui::pos2(r.center().x, r.bottom() - 17.0),
+                    egui::Align2::CENTER_CENTER,
+                    *label,
+                    egui::FontId::proportional(11.0),
+                    if *active { pal_on_surf() } else { pal_on_surf_var() },
+                );
+                if resp.clicked() {
+                    pending = Some(i);
+                }
+            }
+        });
+    match pending {
+        Some(1) => app.open_dialog(Dialog::Import),
+        Some(2) => app.open_dialog(Dialog::Settings),
+        _ => {}
+    }
+}
+
+fn home_fab(ctx: &egui::Context, app: &mut App) {
+    let mut clicked = false;
+    egui::Area::new(egui::Id::new("home_fab"))
+        .order(egui::Order::Middle)
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -92.0))
+        .show(ctx, |ui| {
+            let label = "New canvas";
+            let galley = ui.painter().layout_no_wrap(
+                label.to_owned(),
+                egui::FontId::proportional(14.0),
+                pal_on_primary(),
+            );
+            let w = (galley.size().x + 58.0).max(150.0);
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(w, 56.0), egui::Sense::click());
+            let hovered = resp.hovered();
+            let pressed = resp.is_pointer_button_down_on();
+            let p = ui.painter();
+            let bg = if pressed {
+                mix(pal_primary(), pal_surf_low(), 0.18)
+            } else if hovered {
+                mix(pal_primary(), egui::Color32::WHITE, 0.14)
+            } else {
+                pal_primary()
+            };
+            p.rect_filled(rect, egui::CornerRadius::same(18), bg);
+            draw_icon(
+                p,
+                Icon::Plus,
+                egui::pos2(rect.left() + 26.0, rect.center().y),
+                17.0,
+                pal_on_primary(),
+            );
+            p.galley_with_override_text_color(
+                egui::pos2(
+                    rect.left() + 44.0,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                pal_on_primary(),
+            );
+            if resp.clicked() {
+                clicked = true;
+            }
+        });
+    if clicked {
+        app.open_dialog(Dialog::NewCanvas);
+    }
 }
 
 fn theme_surface(theme: ThemeMode) -> egui::Color32 {
@@ -1158,8 +1765,9 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
             ui.spacing_mut().item_spacing = egui::vec2(3.0, 0.0);
             ui.horizontal_centered(|ui| {
                 let btn = 34.0;
-                if icon_button(ui, Icon::Home, btn, false, true, None, "Home and gallery").clicked() {
-                    app.open_dialog(Dialog::Gallery);
+                if icon_button(ui, Icon::Home, btn, false, true, None, "Back to My Gallery").clicked() {
+                    app.go_home();
+                    return;
                 }
                 if icon_button(ui, Icon::Undo, btn, false, app.history.can_undo(), None, "Undo").clicked() {
                     app.undo();
@@ -1175,11 +1783,17 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     p.rect_filled(title_rect, egui::CornerRadius::same(10), pal_surf_cont());
                 }
                 let tx = title_rect.left() + 6.0;
+                let project_name = app
+                    .gallery
+                    .iter()
+                    .find(|g| g.info.id == app.project_id)
+                    .map(|g| g.info.display_name().to_string())
+                    .unwrap_or_else(|| "Untitled canvas".to_string());
                 p.text(
                     egui::pos2(tx, title_rect.center().y - 7.0),
                     egui::Align2::LEFT_CENTER,
-                    "DoodleX",
-                    egui::FontId::proportional(14.5),
+                    truncate(&project_name, if title_w < 110.0 { 10 } else { 18 }),
+                    egui::FontId::proportional(14.0),
                     pal_on_surf(),
                 );
                 let sub = format!(
@@ -2087,9 +2701,10 @@ fn toast(ctx: &egui::Context, app: &App) {
     if app.status.is_empty() || app.time - app.status_time > 3.6 {
         return;
     }
+    let top_offset = if app.screen == Screen::Home { 88.0 } else { TOP_H + 10.0 };
     egui::Area::new(egui::Id::new("studio_toast"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, TOP_H + 10.0))
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top_offset))
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::NONE
@@ -2117,7 +2732,8 @@ fn toast(ctx: &egui::Context, app: &App) {
 fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
     match dialog {
         Dialog::Menu => ("Studio Menu", "Projects, export and tools"),
-        Dialog::Gallery => ("Gallery", "Canvases, size and background"),
+        Dialog::Gallery => ("Project Manager", "Open, organize and manage saved canvases"),
+        Dialog::NewCanvas => ("New Canvas", "Choose a format and start creating"),
         Dialog::Layers => ("Layers", "Structure, blend and edits"),
         Dialog::Color => ("Color", "Primary, secondary and palette"),
         Dialog::Brush => ("Brush Studio", "Size, dynamics and symmetry"),
@@ -2229,6 +2845,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
     match app.dialog {
         Dialog::Menu => menu_dialog(ui, app),
         Dialog::Gallery => gallery_dialog(ui, app),
+        Dialog::NewCanvas => new_canvas_dialog(ui, app),
         Dialog::Layers => layers_dialog(ui, app),
         Dialog::Color => color_dialog(ui, app),
         Dialog::Brush => brush_dialog(ui, app),
@@ -2296,7 +2913,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     section_label(ui, "Workspace");
-    menu_item(ui, app, "Gallery and New Canvas", "Create, open and manage saved projects", Dialog::Gallery);
+    menu_item(ui, app, "Project Manager", "Open, organize and manage saved canvases", Dialog::Gallery);
     menu_item(ui, app, "Canvas and View", "Resize, rotate, trim, zoom and rotation", Dialog::CanvasSetup);
     menu_item(ui, app, "Filters", "Live preview effects for the active layer", Dialog::Filters);
     menu_item(ui, app, "Drawing Rulers", "Straight, parallel, circle and ellipse guides", Dialog::Ruler);
@@ -2342,58 +2959,20 @@ enum GalleryAction {
 }
 
 fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
-    let mut nw = app.new_w.clamp(64, 4096);
-    let mut nh = app.new_h.clamp(64, 4096);
-    let mut bg = app.new_bg;
-    let mut create = false;
-    section_label(ui, "New canvas");
-    card(ui, |ui| {
-        hint_text(ui, "Choose a preset, then fine-tune size and background.");
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            for (w, h, label) in [
-                (1080u32, 1920u32, "Portrait"),
-                (1920u32, 1080u32, "Landscape"),
-                (2048u32, 2048u32, "Square"),
-                (1600u32, 2560u32, "2:3 Tall"),
-                (1280u32, 720u32, "16:9"),
-                (800u32, 1280u32, "Small"),
-            ] {
-                let selected = nw == w && nh == h;
-                if chip(ui, label, selected, true).clicked() {
-                    nw = w;
-                    nh = h;
-                }
-            }
-        });
-        ui.add_space(6.0);
-        if stepper_slider(ui, "Width", &mut nw, 64, 4096, 64, "px") {}
-        if stepper_slider(ui, "Height", &mut nh, 64, 4096, 64, "px") {}
-        ui.add_space(2.0);
-        ui.label(egui::RichText::new("Background").size(11.5).color(pal_on_surf_var()));
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
-            for b in CanvasBg::ALL {
-                if bg_swatch(ui, b, bg == b).clicked() {
-                    bg = b;
-                }
-            }
-        });
-        ui.add_space(8.0);
-        if m3_button_sized(ui, &format!("Create {} x {}", nw, nh), BtnKind::Filled, true, egui::vec2(ui.available_width(), 38.0), 13.0).clicked() {
-            create = true;
-        }
-    });
-    app.new_w = nw;
-    app.new_h = nh;
-    app.new_bg = bg;
-    if create {
-        app.create_project(nw, nh);
+    if m3_button_sized(
+        ui,
+        "Create new canvas",
+        BtnKind::Filled,
+        true,
+        egui::vec2(ui.available_width(), 40.0),
+        13.0,
+    )
+    .clicked()
+    {
+        app.open_dialog(Dialog::NewCanvas);
         return;
     }
-
+    ui.add_space(8.0);
     section_label(ui, &format!("Saved projects ({})", app.gallery.len()));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -2456,7 +3035,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
     }
     if app.gallery.is_empty() {
         card(ui, |ui| {
-            hint_text(ui, "No saved projects yet. Create one above to get started.");
+            hint_text(ui, "No saved projects yet. Create your first canvas to see it here.");
         });
     } else {
         let avail = ui.available_width().max(200.0);
@@ -3245,6 +3824,121 @@ fn filters_dialog(ui: &mut egui::Ui, app: &mut App) {
             app.filter_action = Some(DialogAction::Apply);
         }
     });
+}
+
+fn new_canvas_dialog(ui: &mut egui::Ui, app: &mut App) {
+    let mut nw = app.new_w.clamp(64, 4096);
+    let mut nh = app.new_h.clamp(64, 4096);
+    let mut bg = app.new_bg;
+    let mut create = false;
+
+    section_label(ui, "Format");
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (w, h, label) in [
+                (1080u32, 1920u32, "Portrait"),
+                (1920u32, 1080u32, "Landscape"),
+                (2048u32, 2048u32, "Square"),
+                (1600u32, 2560u32, "2:3 Tall"),
+                (1280u32, 720u32, "16:9"),
+                (1080u32, 1080u32, "Social"),
+            ] {
+                let selected = nw == w && nh == h;
+                if chip(ui, label, selected, true).clicked() {
+                    nw = w;
+                    nh = h;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        let box_h = 132.0;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), box_h),
+            egui::Sense::hover(),
+        );
+        let p = ui.painter();
+        p.rect_filled(rect, egui::CornerRadius::same(16), pal_surf_low());
+        let avail = rect.shrink(12.0);
+        let aspect = nw as f32 / nh.max(1) as f32;
+        let mut pw = avail.width();
+        let mut ph = pw / aspect;
+        if ph > avail.height() {
+            ph = avail.height();
+            pw = ph * aspect;
+        }
+        let page = egui::Rect::from_center_size(rect.center(), egui::vec2(pw.max(12.0), ph.max(12.0)));
+        p.rect_filled(page, egui::CornerRadius::same(8), egui::Color32::from_rgb(120, 128, 136));
+        if let Some(color) = bg.fill() {
+            p.rect_filled(page, egui::CornerRadius::same(8), to_color32(color));
+        } else {
+            paint_checker(p, page, 8.0);
+        }
+        p.rect_stroke(
+            page,
+            egui::CornerRadius::same(8),
+            egui::Stroke::new(1.5_f32, pal_primary()),
+            egui::StrokeKind::Inside,
+        );
+    });
+
+    section_label(ui, "Canvas size");
+    card(ui, |ui| {
+        if stepper_slider(ui, "Width", &mut nw, 64, 4096, 64, "px") {}
+        if stepper_slider(ui, "Height", &mut nh, 64, 4096, 64, "px") {}
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(format!("Output: {} x {} px", nw, nh))
+                .size(11.0)
+                .color(pal_on_surf_var()),
+        );
+    });
+
+    section_label(ui, "Background");
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for b in CanvasBg::ALL {
+                if bg_swatch(ui, b, bg == b).clicked() {
+                    bg = b;
+                }
+            }
+        });
+    });
+    ui.add_space(12.0);
+
+    app.new_w = nw;
+    app.new_h = nh;
+    app.new_bg = bg;
+    if m3_button_sized(
+        ui,
+        &format!("Create canvas  {} x {}", nw, nh),
+        BtnKind::Filled,
+        true,
+        egui::vec2(ui.available_width(), 44.0),
+        13.5,
+    )
+    .clicked()
+    {
+        create = true;
+    }
+    ui.add_space(4.0);
+    if m3_button_sized(
+        ui,
+        "Cancel",
+        BtnKind::Outlined,
+        true,
+        egui::vec2(ui.available_width(), 38.0),
+        12.5,
+    )
+    .clicked()
+    {
+        app.close_dialog();
+        return;
+    }
+    if create {
+        app.create_project(nw, nh);
+    }
 }
 
 fn canvas_setup_dialog(ui: &mut egui::Ui, app: &mut App) {
