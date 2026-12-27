@@ -3,7 +3,7 @@ use doodle_core::brush::{BrushKind, BrushParams, Symmetry};
 use doodle_core::color::Color;
 use doodle_core::comic::{FrameLayout, MaterialKind};
 use doodle_core::filter::FilterKind;
-use doodle_core::project::ProjectSort;
+use doodle_core::project::{ExportFormat, ProjectSort};
 use doodle_core::ruler::RulerKind;
 use doodle_core::selection::SelectionMode;
 use doodle_core::settings::ThemeMode;
@@ -16,23 +16,165 @@ use crate::state::{
     GALLERY_PAGE_SIZE, TOP_H,
 };
 
-const BG: egui::Color32 = egui::Color32::from_rgb(14, 18, 21);
-const SURFACE: egui::Color32 = egui::Color32::from_rgb(20, 25, 29);
-const SURF_LOW: egui::Color32 = egui::Color32::from_rgb(16, 21, 24);
-const SURF_CONT: egui::Color32 = egui::Color32::from_rgb(27, 34, 40);
-const SURF_HIGH: egui::Color32 = egui::Color32::from_rgb(37, 46, 54);
-const SURF_MAX: egui::Color32 = egui::Color32::from_rgb(49, 60, 69);
-const OUTLINE_VAR: egui::Color32 = egui::Color32::from_rgb(53, 65, 74);
-const OUTLINE: egui::Color32 = egui::Color32::from_rgb(75, 90, 101);
-const ON_SURF: egui::Color32 = egui::Color32::from_rgb(231, 238, 242);
-const ON_SURF_VAR: egui::Color32 = egui::Color32::from_rgb(168, 183, 194);
-const PRIMARY: egui::Color32 = egui::Color32::from_rgb(76, 215, 246);
-const ON_PRIMARY: egui::Color32 = egui::Color32::from_rgb(4, 37, 47);
-const PRIMARY_CONT: egui::Color32 = egui::Color32::from_rgb(18, 75, 90);
-const ON_PRIMARY_CONT: egui::Color32 = egui::Color32::from_rgb(182, 240, 255);
-const ERROR: egui::Color32 = egui::Color32::from_rgb(255, 180, 170);
-const ERROR_CONT: egui::Color32 = egui::Color32::from_rgb(92, 30, 26);
-const PREVIEW: egui::Color32 = egui::Color32::from_rgb(255, 217, 138);
+thread_local! {
+    static THEME: std::cell::Cell<ThemeMode> = const { std::cell::Cell::new(ThemeMode::Dark) };
+}
+
+fn set_palette_theme(theme: ThemeMode) {
+    THEME.with(|c| c.set(theme));
+}
+
+fn palette_theme() -> ThemeMode {
+    THEME.with(|c| c.get())
+}
+
+fn pal_pick(
+    light: egui::Color32,
+    dark: egui::Color32,
+    oled: egui::Color32,
+) -> egui::Color32 {
+    match palette_theme() {
+        ThemeMode::Light => light,
+        ThemeMode::Dark => dark,
+        ThemeMode::Oled => oled,
+    }
+}
+
+fn pal_bg() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(242, 246, 248),
+        egui::Color32::from_rgb(14, 18, 21),
+        egui::Color32::BLACK,
+    )
+}
+
+fn pal_surface() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(252, 254, 255),
+        egui::Color32::from_rgb(20, 25, 29),
+        egui::Color32::from_rgb(10, 12, 14),
+    )
+}
+
+fn pal_surf_low() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(232, 238, 243),
+        egui::Color32::from_rgb(16, 21, 24),
+        egui::Color32::from_rgb(6, 8, 10),
+    )
+}
+
+fn pal_surf_cont() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(225, 232, 239),
+        egui::Color32::from_rgb(27, 34, 40),
+        egui::Color32::from_rgb(16, 19, 23),
+    )
+}
+
+fn pal_surf_high() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(214, 223, 232),
+        egui::Color32::from_rgb(37, 46, 54),
+        egui::Color32::from_rgb(24, 29, 35),
+    )
+}
+
+fn pal_surf_max() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(200, 212, 223),
+        egui::Color32::from_rgb(49, 60, 69),
+        egui::Color32::from_rgb(34, 41, 49),
+    )
+}
+
+fn pal_outline_var() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(188, 199, 209),
+        egui::Color32::from_rgb(53, 65, 74),
+        egui::Color32::from_rgb(36, 44, 52),
+    )
+}
+
+fn pal_outline() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(142, 155, 167),
+        egui::Color32::from_rgb(75, 90, 101),
+        egui::Color32::from_rgb(58, 70, 81),
+    )
+}
+
+fn pal_on_surf() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(25, 32, 37),
+        egui::Color32::from_rgb(231, 238, 242),
+        egui::Color32::from_rgb(236, 241, 245),
+    )
+}
+
+fn pal_on_surf_var() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(75, 88, 98),
+        egui::Color32::from_rgb(168, 183, 194),
+        egui::Color32::from_rgb(156, 170, 181),
+    )
+}
+
+fn pal_primary() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(0, 111, 138),
+        egui::Color32::from_rgb(76, 215, 246),
+        egui::Color32::from_rgb(94, 224, 255),
+    )
+}
+
+fn pal_on_primary() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(255, 255, 255),
+        egui::Color32::from_rgb(4, 37, 47),
+        egui::Color32::from_rgb(2, 30, 39),
+    )
+}
+
+fn pal_primary_cont() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(176, 235, 251),
+        egui::Color32::from_rgb(18, 75, 90),
+        egui::Color32::from_rgb(8, 58, 71),
+    )
+}
+
+fn pal_on_primary_cont() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(0, 46, 58),
+        egui::Color32::from_rgb(182, 240, 255),
+        egui::Color32::from_rgb(190, 243, 255),
+    )
+}
+
+fn pal_error() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(180, 32, 32),
+        egui::Color32::from_rgb(255, 180, 170),
+        egui::Color32::from_rgb(255, 190, 182),
+    )
+}
+
+fn pal_error_cont() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(255, 218, 214),
+        egui::Color32::from_rgb(92, 30, 26),
+        egui::Color32::from_rgb(80, 24, 22),
+    )
+}
+
+fn pal_preview() -> egui::Color32 {
+    pal_pick(
+        egui::Color32::from_rgb(148, 94, 0),
+        egui::Color32::from_rgb(255, 217, 138),
+        egui::Color32::from_rgb(255, 221, 150),
+    )
+}
 
 fn to_color32(c: Color) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
@@ -281,11 +423,11 @@ fn icon_button(
     let pressed = enabled && resp.is_pointer_button_down_on();
     let p = ui.painter();
     let bg = if active {
-        PRIMARY_CONT
+        pal_primary_cont()
     } else if pressed {
-        SURF_MAX
+        pal_surf_max()
     } else if hovered {
-        SURF_HIGH
+        pal_surf_high()
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -293,24 +435,24 @@ fn icon_button(
         p.rect_filled(rect, egui::CornerRadius::same(11), bg);
     }
     let fg = if !enabled {
-        OUTLINE_VAR
+        pal_outline_var()
     } else if active {
-        ON_PRIMARY_CONT
+        pal_on_primary_cont()
     } else if hovered {
-        ON_SURF
+        pal_on_surf()
     } else {
-        ON_SURF_VAR
+        pal_on_surf_var()
     };
     draw_icon(p, icon, rect.center(), size * 0.52, fg);
     if let Some(text) = badge {
         let bc = egui::pos2(rect.right() - 9.0, rect.top() + 9.0);
-        p.circle_filled(bc, 6.5, PRIMARY);
+        p.circle_filled(bc, 6.5, pal_primary());
         p.text(
             bc,
             egui::Align2::CENTER_CENTER,
             text,
             egui::FontId::proportional(8.5),
-            ON_PRIMARY,
+            pal_on_primary(),
         );
     }
     if tooltip.is_empty() {
@@ -330,9 +472,9 @@ fn paint_icon_tile(
     icon_size: f32,
 ) {
     let bg = if active {
-        PRIMARY_CONT
+        pal_primary_cont()
     } else if hovered && enabled {
-        SURF_CONT
+        pal_surf_cont()
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -340,13 +482,13 @@ fn paint_icon_tile(
         p.rect_filled(rect, egui::CornerRadius::same(12), bg);
     }
     let fg = if !enabled {
-        OUTLINE_VAR
+        pal_outline_var()
     } else if active {
-        ON_PRIMARY_CONT
+        pal_on_primary_cont()
     } else if hovered {
-        ON_SURF
+        pal_on_surf()
     } else {
-        ON_SURF_VAR
+        pal_on_surf_var()
     };
     draw_icon(p, icon, rect.center(), icon_size, fg);
 }
@@ -420,67 +562,67 @@ fn m3_button_sized(
     let radius = egui::CornerRadius::same((size.y * 0.5).clamp(8.0, 20.0) as u8);
     let (bg, fg, outline) = if !enabled {
         let bg = if matches!(kind, BtnKind::Filled | BtnKind::Tonal | BtnKind::Danger) {
-            SURF_CONT
+            pal_surf_cont()
         } else {
             egui::Color32::TRANSPARENT
         };
         let outline = if matches!(kind, BtnKind::Outlined) {
-            egui::Stroke::new(1.0_f32, OUTLINE_VAR)
+            egui::Stroke::new(1.0_f32, pal_outline_var())
         } else {
             egui::Stroke::NONE
         };
-        (bg, OUTLINE, outline)
+        (bg, pal_outline(), outline)
     } else {
         match kind {
             BtnKind::Filled => {
                 let bg = if pressed {
-                    mix(PRIMARY, SURF_LOW, 0.18)
+                    mix(pal_primary(), pal_surf_low(), 0.18)
                 } else if hovered {
-                    mix(PRIMARY, egui::Color32::WHITE, 0.14)
+                    mix(pal_primary(), egui::Color32::WHITE, 0.14)
                 } else {
-                    PRIMARY
+                    pal_primary()
                 };
-                (bg, ON_PRIMARY, egui::Stroke::NONE)
+                (bg, pal_on_primary(), egui::Stroke::NONE)
             }
             BtnKind::Tonal => {
                 let bg = if pressed {
-                    mix(PRIMARY_CONT, SURF_LOW, 0.16)
+                    mix(pal_primary_cont(), pal_surf_low(), 0.16)
                 } else if hovered {
-                    mix(PRIMARY_CONT, egui::Color32::WHITE, 0.10)
+                    mix(pal_primary_cont(), egui::Color32::WHITE, 0.10)
                 } else {
-                    PRIMARY_CONT
+                    pal_primary_cont()
                 };
-                (bg, ON_PRIMARY_CONT, egui::Stroke::NONE)
+                (bg, pal_on_primary_cont(), egui::Stroke::NONE)
             }
             BtnKind::Outlined => {
                 let bg = if pressed {
-                    SURF_MAX
+                    pal_surf_max()
                 } else if hovered {
-                    SURF_CONT
+                    pal_surf_cont()
                 } else {
                     egui::Color32::TRANSPARENT
                 };
-                (bg, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
+                (bg, pal_on_surf(), egui::Stroke::new(1.0_f32, pal_outline()))
             }
             BtnKind::Text => {
                 let bg = if pressed {
-                    SURF_MAX
+                    pal_surf_max()
                 } else if hovered {
-                    SURF_CONT
+                    pal_surf_cont()
                 } else {
                     egui::Color32::TRANSPARENT
                 };
-                (bg, PRIMARY, egui::Stroke::NONE)
+                (bg, pal_primary(), egui::Stroke::NONE)
             }
             BtnKind::Danger => {
                 let bg = if pressed {
-                    mix(ERROR_CONT, SURF_LOW, 0.16)
+                    mix(pal_error_cont(), pal_surf_low(), 0.16)
                 } else if hovered {
-                    mix(ERROR_CONT, egui::Color32::WHITE, 0.10)
+                    mix(pal_error_cont(), egui::Color32::WHITE, 0.10)
                 } else {
-                    ERROR_CONT
+                    pal_error_cont()
                 };
-                (bg, ERROR, egui::Stroke::NONE)
+                (bg, pal_error(), egui::Stroke::NONE)
             }
         }
     };
@@ -490,7 +632,7 @@ fn m3_button_sized(
     if outline != egui::Stroke::NONE {
         p.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
     }
-    let galley = p.layout_no_wrap(label.to_owned(), egui::FontId::proportional(font_size), ON_SURF);
+    let galley = p.layout_no_wrap(label.to_owned(), egui::FontId::proportional(font_size), pal_on_surf());
     p.galley_with_override_text_color(
         egui::pos2(
             rect.center().x - galley.size().x * 0.5,
@@ -505,7 +647,7 @@ fn m3_button_sized(
 fn m3_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), ON_SURF);
+        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), pal_on_surf());
     let w = (galley.size().x + 30.0).ceil();
     m3_button_sized(ui, label, kind, enabled, egui::vec2(w, 36.0), 13.0)
 }
@@ -513,7 +655,7 @@ fn m3_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool) -> eg
 fn m3_small_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.5), ON_SURF);
+        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.5), pal_on_surf());
     let w = (galley.size().x + 20.0).ceil();
     m3_button_sized(ui, label, kind, enabled, egui::vec2(w, 28.0), 11.5)
 }
@@ -521,7 +663,7 @@ fn m3_small_button(ui: &mut egui::Ui, label: &str, kind: BtnKind, enabled: bool)
 fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.5), ON_SURF);
+        .layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.5), pal_on_surf());
     let w = (galley.size().x + 20.0).ceil();
     let h = 28.0;
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
@@ -531,15 +673,15 @@ fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::
     let p = ui.painter();
     let radius = egui::CornerRadius::same(14);
     let (bg, fg, outline) = if !enabled {
-        (egui::Color32::TRANSPARENT, OUTLINE, egui::Stroke::new(1.0_f32, OUTLINE_VAR))
+        (egui::Color32::TRANSPARENT, pal_outline(), egui::Stroke::new(1.0_f32, pal_outline_var()))
     } else if selected {
-        (PRIMARY_CONT, ON_PRIMARY_CONT, egui::Stroke::new(1.0_f32, PRIMARY))
+        (pal_primary_cont(), pal_on_primary_cont(), egui::Stroke::new(1.0_f32, pal_primary()))
     } else if pressed {
-        (SURF_HIGH, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
+        (pal_surf_high(), pal_on_surf(), egui::Stroke::new(1.0_f32, pal_outline()))
     } else if hovered {
-        (SURF_CONT, ON_SURF, egui::Stroke::new(1.0_f32, OUTLINE))
+        (pal_surf_cont(), pal_on_surf(), egui::Stroke::new(1.0_f32, pal_outline()))
     } else {
-        (egui::Color32::TRANSPARENT, ON_SURF_VAR, egui::Stroke::new(1.0_f32, OUTLINE_VAR))
+        (egui::Color32::TRANSPARENT, pal_on_surf_var(), egui::Stroke::new(1.0_f32, pal_outline_var()))
     };
     if bg != egui::Color32::TRANSPARENT {
         p.rect_filled(rect, radius, bg);
@@ -560,7 +702,7 @@ fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::
 
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE
-        .fill(SURF_CONT)
+        .fill(pal_surf_cont())
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
@@ -572,12 +714,12 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
-    ui.label(egui::RichText::new(text).size(11.5).strong().color(PRIMARY));
+    ui.label(egui::RichText::new(text).size(11.5).strong().color(pal_primary()));
     ui.add_space(3.0);
 }
 
 fn hint_text(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(11.0).color(ON_SURF_VAR));
+    ui.label(egui::RichText::new(text).size(11.0).color(pal_on_surf_var()));
 }
 
 fn compact_slider(
@@ -612,32 +754,32 @@ fn compact_slider(
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(10.5),
-        ON_SURF_VAR,
+        pal_on_surf_var(),
     );
     p.text(
         egui::pos2(rect.right() - 1.0, cy),
         egui::Align2::RIGHT_CENTER,
         format_value(v, fmt, suffix),
         egui::FontId::proportional(10.5),
-        ON_SURF,
+        pal_on_surf(),
     );
     p.rect_filled(
         egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2((x1 - x0).max(4.0), 4.0)),
         egui::CornerRadius::same(2),
-        SURF_MAX,
+        pal_surf_max(),
     );
     let fill_w = ((x1 - x0) * t).max(0.0);
     if fill_w > 0.5 {
         p.rect_filled(
             egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2(fill_w, 4.0)),
             egui::CornerRadius::same(2),
-            PRIMARY,
+            pal_primary(),
         );
     }
     let knob = egui::pos2(x0 + (x1 - x0) * t, cy);
     let r = if active || resp.hovered() { 7.0 } else { 6.0 };
-    p.circle_filled(knob, r + 1.5, SURF_LOW);
-    p.circle_filled(knob, r, PRIMARY);
+    p.circle_filled(knob, r + 1.5, pal_surf_low());
+    p.circle_filled(knob, r, pal_primary());
     (old - *value).abs() > 1e-6
 }
 
@@ -671,32 +813,32 @@ fn m3_slider(
         egui::Align2::LEFT_TOP,
         label,
         egui::FontId::proportional(12.0),
-        ON_SURF,
+        pal_on_surf(),
     );
     p.text(
         egui::pos2(rect.right() - 4.0, rect.top() + 4.0),
         egui::Align2::RIGHT_TOP,
         format_value(v, fmt, suffix),
         egui::FontId::proportional(11.0),
-        ON_SURF_VAR,
+        pal_on_surf_var(),
     );
     p.rect_filled(
         egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2((x1 - x0).max(4.0), 4.0)),
         egui::CornerRadius::same(2),
-        SURF_MAX,
+        pal_surf_max(),
     );
     let fill_w = (x1 - x0) * t;
     if fill_w > 0.5 {
         p.rect_filled(
             egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2(fill_w, 4.0)),
             egui::CornerRadius::same(2),
-            PRIMARY,
+            pal_primary(),
         );
     }
     let knob = egui::pos2(x0 + (x1 - x0) * t, cy);
     let r = if active { 8.5 } else if resp.hovered() { 8.0 } else { 7.0 };
-    p.circle_filled(knob, r + 1.5, SURF_LOW);
-    p.circle_filled(knob, r, PRIMARY);
+    p.circle_filled(knob, r + 1.5, pal_surf_low());
+    p.circle_filled(knob, r, pal_primary());
     (old - *value).abs() > 1e-6
 }
 
@@ -740,28 +882,28 @@ fn stepper_slider(
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(12.0),
-        ON_SURF,
+        pal_on_surf(),
     );
     for (r, resp, icon) in [
         (minus_rect, &minus_resp, Icon::Minus),
         (plus_rect, &plus_resp, Icon::Plus),
     ] {
         let bg = if resp.is_pointer_button_down_on() {
-            SURF_MAX
+            pal_surf_max()
         } else if resp.hovered() {
-            SURF_HIGH
+            pal_surf_high()
         } else {
-            SURF_CONT
+            pal_surf_cont()
         };
         p.rect_filled(r, egui::CornerRadius::same(9), bg);
-        draw_icon(p, icon, r.center(), 12.0, ON_SURF);
+        draw_icon(p, icon, r.center(), 12.0, pal_on_surf());
     }
     p.text(
         value_rect.center(),
         egui::Align2::CENTER_CENTER,
         format!("{} {}", *value, unit),
         egui::FontId::proportional(12.0),
-        ON_SURF,
+        pal_on_surf(),
     );
     let cy = slider_rect.center().y;
     let x0 = slider_rect.left() + 6.0;
@@ -784,19 +926,19 @@ fn stepper_slider(
     p.rect_filled(
         egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2((x1 - x0).max(4.0), 4.0)),
         egui::CornerRadius::same(2),
-        SURF_MAX,
+        pal_surf_max(),
     );
     let fill_w = (x1 - x0) * t;
     if fill_w > 0.5 {
         p.rect_filled(
             egui::Rect::from_min_size(egui::pos2(x0, cy - 2.0), egui::vec2(fill_w, 4.0)),
             egui::CornerRadius::same(2),
-            PRIMARY,
+            pal_primary(),
         );
     }
     let knob = egui::pos2(x0 + (x1 - x0) * t, cy);
-    p.circle_filled(knob, 9.0, SURF_LOW);
-    p.circle_filled(knob, if active { 8.0 } else { 7.0 }, PRIMARY);
+    p.circle_filled(knob, 9.0, pal_surf_low());
+    p.circle_filled(knob, if active { 8.0 } else { 7.0 }, pal_primary());
     *value != old
 }
 
@@ -845,12 +987,12 @@ fn swatch_button(
     border: egui::Color32,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let b = if selected { PRIMARY } else { border };
+    let b = if selected { pal_primary() } else { border };
     if selected {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             egui::CornerRadius::same(7),
-            egui::Stroke::new(1.5_f32, PRIMARY),
+            egui::Stroke::new(1.5_f32, pal_primary()),
             egui::StrokeKind::Inside,
         );
     }
@@ -870,7 +1012,7 @@ fn bg_swatch(ui: &mut egui::Ui, bg: CanvasBg, selected: bool) -> egui::Response 
     p.rect_stroke(
         preview,
         egui::CornerRadius::same(8),
-        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { PRIMARY } else { OUTLINE }),
+        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { pal_primary() } else { pal_outline() }),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -878,13 +1020,13 @@ fn bg_swatch(ui: &mut egui::Ui, bg: CanvasBg, selected: bool) -> egui::Response 
         egui::Align2::CENTER_CENTER,
         bg.label(),
         egui::FontId::proportional(9.5),
-        if selected { ON_SURF } else { ON_SURF_VAR },
+        if selected { pal_on_surf() } else { pal_on_surf_var() },
     );
     if selected {
         p.rect_filled(
             egui::Rect::from_min_size(egui::pos2(rect.left() + 18.0, rect.bottom() - 2.0), egui::vec2(20.0, 2.0)),
             egui::CornerRadius::same(1),
-            PRIMARY,
+            pal_primary(),
         );
     }
     resp
@@ -898,34 +1040,34 @@ fn list_action(ui: &mut egui::Ui, title: &str, subtitle: &str, enabled: bool) ->
     let pressed = enabled && resp.is_pointer_button_down_on();
     let p = ui.painter();
     let bg = if pressed {
-        SURF_HIGH
+        pal_surf_high()
     } else if hovered {
-        SURF_CONT
+        pal_surf_cont()
     } else {
-        egui::Color32::from_rgb(23, 29, 34)
+        pal_surface()
     };
     p.rect_filled(rect, egui::CornerRadius::same(12), bg);
-    p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, pal_outline_var()), egui::StrokeKind::Inside);
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(13.0),
-        if enabled { ON_SURF } else { OUTLINE },
+        if enabled { pal_on_surf() } else { pal_outline() },
     );
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y + 9.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
         egui::FontId::proportional(10.5),
-        if enabled { ON_SURF_VAR } else { OUTLINE_VAR },
+        if enabled { pal_on_surf_var() } else { pal_outline_var() },
     );
     draw_icon(
         p,
         Icon::ChevronRight,
         egui::pos2(rect.right() - 18.0, rect.center().y),
         14.0,
-        if enabled { ON_SURF_VAR } else { OUTLINE_VAR },
+        if enabled { pal_on_surf_var() } else { pal_outline_var() },
     );
     resp
 }
@@ -938,35 +1080,35 @@ fn set_visuals(ctx: &egui::Context, theme: ThemeMode) {
     };
     let bg = match theme {
         ThemeMode::Oled => egui::Color32::BLACK,
-        ThemeMode::Dark => BG,
+        ThemeMode::Dark => pal_bg(),
         ThemeMode::Light => egui::Color32::from_rgb(242, 246, 248),
     };
     let surf = match theme {
         ThemeMode::Oled => egui::Color32::from_rgb(10, 12, 14),
-        ThemeMode::Dark => SURFACE,
+        ThemeMode::Dark => pal_surface(),
         ThemeMode::Light => egui::Color32::from_rgb(252, 254, 255),
     };
-    visuals.override_text_color = Some(ON_SURF);
+    visuals.override_text_color = Some(pal_on_surf());
     visuals.panel_fill = bg;
     visuals.window_fill = surf;
-    visuals.faint_bg_color = SURF_CONT;
-    visuals.extreme_bg_color = SURF_LOW;
-    visuals.selection.bg_fill = PRIMARY_CONT;
-    visuals.selection.stroke = egui::Stroke::new(1.0_f32, PRIMARY);
+    visuals.faint_bg_color = pal_surf_cont();
+    visuals.extreme_bg_color = pal_surf_low();
+    visuals.selection.bg_fill = pal_primary_cont();
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, pal_primary());
     visuals.widgets.noninteractive.bg_fill = surf;
     visuals.widgets.noninteractive.weak_bg_fill = surf;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
-    visuals.widgets.inactive.bg_fill = SURF_HIGH;
-    visuals.widgets.inactive.weak_bg_fill = SURF_CONT;
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, pal_on_surf());
+    visuals.widgets.inactive.bg_fill = pal_surf_high();
+    visuals.widgets.inactive.weak_bg_fill = pal_surf_cont();
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, pal_on_surf());
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
-    visuals.widgets.hovered.bg_fill = SURF_MAX;
-    visuals.widgets.hovered.weak_bg_fill = SURF_HIGH;
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, ON_SURF);
+    visuals.widgets.hovered.bg_fill = pal_surf_max();
+    visuals.widgets.hovered.weak_bg_fill = pal_surf_high();
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, pal_on_surf());
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
-    visuals.widgets.active.bg_fill = PRIMARY_CONT;
-    visuals.widgets.active.weak_bg_fill = PRIMARY_CONT;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, ON_PRIMARY_CONT);
+    visuals.widgets.active.bg_fill = pal_primary_cont();
+    visuals.widgets.active.weak_bg_fill = pal_primary_cont();
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, pal_on_primary_cont());
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
     visuals.window_corner_radius = egui::CornerRadius::same(18);
     visuals.menu_corner_radius = egui::CornerRadius::same(12);
@@ -974,6 +1116,7 @@ fn set_visuals(ctx: &egui::Context, theme: ThemeMode) {
 }
 
 pub fn show_ui(ctx: &egui::Context, app: &mut App) {
+    set_palette_theme(app.settings_theme);
     set_visuals(ctx, app.settings_theme);
     if !app.fullscreen {
         top_panel(ctx, app);
@@ -990,7 +1133,7 @@ pub fn show_ui(ctx: &egui::Context, app: &mut App) {
 fn theme_surface(theme: ThemeMode) -> egui::Color32 {
     match theme {
         ThemeMode::Oled => egui::Color32::from_rgb(8, 10, 12),
-        ThemeMode::Dark => SURFACE,
+        ThemeMode::Dark => pal_surface(),
         ThemeMode::Light => egui::Color32::from_rgb(252, 254, 255),
     }
 }
@@ -1009,7 +1152,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(ui.max_rect().left(), ui.max_rect().bottom() - 0.5),
                     egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5),
                 ],
-                egui::Stroke::new(1.0_f32, OUTLINE_VAR),
+                egui::Stroke::new(1.0_f32, pal_outline_var()),
             );
             ui.spacing_mut().item_spacing = egui::vec2(3.0, 0.0);
             ui.horizontal_centered(|ui| {
@@ -1028,7 +1171,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     ui.allocate_exact_size(egui::vec2(title_w, 42.0), egui::Sense::click());
                 let p = ui.painter();
                 if title_resp.hovered() {
-                    p.rect_filled(title_rect, egui::CornerRadius::same(10), SURF_CONT);
+                    p.rect_filled(title_rect, egui::CornerRadius::same(10), pal_surf_cont());
                 }
                 let tx = title_rect.left() + 6.0;
                 p.text(
@@ -1036,7 +1179,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::Align2::LEFT_CENTER,
                     "DoodleX",
                     egui::FontId::proportional(14.5),
-                    ON_SURF,
+                    pal_on_surf(),
                 );
                 let sub = format!(
                     "{} x {}  /  {}",
@@ -1049,7 +1192,7 @@ fn top_panel(ctx: &egui::Context, app: &mut App) {
                     egui::Align2::LEFT_CENTER,
                     sub,
                     egui::FontId::proportional(9.5),
-                    if app.dirty { PREVIEW } else { ON_SURF_VAR },
+                    if app.dirty { pal_preview() } else { pal_on_surf_var() },
                 );
                 if title_resp.clicked() {
                     app.open_dialog(Dialog::Menu);
@@ -1115,7 +1258,7 @@ fn bottom_panel(ctx: &egui::Context, app: &mut App) {
     let fill = if app.settings_theme == ThemeMode::Oled {
         egui::Color32::from_rgb(6, 8, 10)
     } else {
-        SURF_LOW
+        pal_surf_low()
     };
     let frame = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::same(0));
     egui::TopBottomPanel::bottom("studio_bottom")
@@ -1126,7 +1269,7 @@ fn bottom_panel(ctx: &egui::Context, app: &mut App) {
             let rect = ui.max_rect();
             ui.painter().line_segment(
                 [egui::pos2(rect.left(), rect.top() + 0.5), egui::pos2(rect.right(), rect.top() + 0.5)],
-                egui::Stroke::new(1.0_f32, OUTLINE_VAR),
+                egui::Stroke::new(1.0_f32, pal_outline_var()),
             );
             let x0 = rect.left() + 8.0;
             let x1 = rect.right() - 8.0;
@@ -1155,11 +1298,11 @@ fn group_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
         let pressed = resp.is_pointer_button_down_on();
         let p = ui.painter();
         let bg = if selected {
-            PRIMARY_CONT
+            pal_primary_cont()
         } else if pressed {
-            SURF_HIGH
+            pal_surf_high()
         } else if hovered {
-            SURF_CONT
+            pal_surf_cont()
         } else {
             egui::Color32::TRANSPARENT
         };
@@ -1167,11 +1310,11 @@ fn group_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
             p.rect_filled(tile, egui::CornerRadius::same(12), bg);
         }
         let fg = if selected {
-            ON_PRIMARY_CONT
+            pal_on_primary_cont()
         } else if hovered {
-            ON_SURF
+            pal_on_surf()
         } else {
-            ON_SURF_VAR
+            pal_on_surf_var()
         };
         draw_icon(p, icon_for_group(*group), egui::pos2(tile.center().x, tile.top() + 17.0), 19.0, fg);
         p.text(
@@ -1189,7 +1332,7 @@ fn group_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
 
 fn context_hint(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(text).size(11.0).color(ON_SURF_VAR));
+    ui.label(egui::RichText::new(text).size(11.0).color(pal_on_surf_var()));
 }
 
 fn context_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
@@ -1344,15 +1487,15 @@ fn dock_color_widget(ui: &mut egui::Ui, rect: egui::Rect, app: &mut App) {
     let prim_c = egui::pos2(rect.left() + 18.0, rect.center().y - 3.0);
     let sec_c = egui::pos2(rect.left() + 33.0, rect.center().y + 4.0);
     let p = ui.painter();
-    draw_color_dot(p, sec_c, 11.5, app.secondary, SURF_HIGH, egui::Stroke::new(1.0_f32, OUTLINE));
-    p.circle_filled(prim_c, 16.0, SURF_LOW);
+    draw_color_dot(p, sec_c, 11.5, app.secondary, pal_surf_high(), egui::Stroke::new(1.0_f32, pal_outline()));
+    p.circle_filled(prim_c, 16.0, pal_surf_low());
     draw_color_dot(
         p,
         prim_c,
         13.5,
         app.primary,
-        SURF_HIGH,
-        egui::Stroke::new(1.2_f32, mix(ON_SURF_VAR, SURF_LOW, 0.25)),
+        pal_surf_high(),
+        egui::Stroke::new(1.2_f32, mix(pal_on_surf_var(), pal_surf_low(), 0.25)),
     );
     if resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -1366,7 +1509,7 @@ fn dock_color_widget(ui: &mut egui::Ui, rect: egui::Rect, app: &mut App) {
         }
     }
     if resp.hovered() {
-        p.circle_stroke(prim_c, 17.0, egui::Stroke::new(1.0_f32, OUTLINE));
+        p.circle_stroke(prim_c, 17.0, egui::Stroke::new(1.0_f32, pal_outline()));
     }
 }
 
@@ -1415,7 +1558,7 @@ fn control_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
             app.fill_opts.tolerance = tol.round().clamp(0.0, 255.0) as u8;
         }
         let hint_rect = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + 23.0), egui::vec2(area.width(), 20.0));
-        draw_hint_lines(ui.painter(), hint_rect, &["Tap a matching color on the canvas"], ON_SURF_VAR);
+        draw_hint_lines(ui.painter(), hint_rect, &["Tap a matching color on the canvas"], pal_on_surf_var());
     } else if app.tool == Tool::Gradient {
         let top = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + 1.0), egui::vec2(area.width(), 20.0));
         let mut op = app.gradient_opacity;
@@ -1423,7 +1566,7 @@ fn control_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
             app.gradient_opacity = op.clamp(0.05, 1.0);
         }
         let hint_rect = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + 23.0), egui::vec2(area.width(), 20.0));
-        draw_hint_lines(ui.painter(), hint_rect, &["Drag from color A to color B"], ON_SURF_VAR);
+        draw_hint_lines(ui.painter(), hint_rect, &["Drag from color A to color B"], pal_on_surf_var());
     } else {
         let lines: &[&str] = match app.tool {
             Tool::Eyedropper => &["Tap the canvas to pick a color", "Sample All controls layer sampling"],
@@ -1432,7 +1575,7 @@ fn control_row(ui: &mut egui::Ui, app: &mut App, rect: egui::Rect) {
             Tool::MagicWand => &["Tap a matching color on the canvas"],
             _ => &["Choose a tool to start drawing"],
         };
-        draw_hint_lines(ui.painter(), area, lines, ON_SURF_VAR);
+        draw_hint_lines(ui.painter(), area, lines, pal_on_surf_var());
     }
     if tune {
         let tune_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - tune_w, rect.top()), egui::vec2(tune_w, rect.height()));
@@ -1487,11 +1630,11 @@ fn draw_canvas_path(
 }
 
 fn overlay_pill(p: &egui::Painter, rect: egui::Rect, text: &str, text_color: egui::Color32) {
-    p.rect_filled(rect, egui::CornerRadius::same(13), egui::Color32::from_rgba_unmultiplied(20, 25, 29, 230));
+    p.rect_filled(rect, egui::CornerRadius::same(13), pal_surface());
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(13),
-        egui::Stroke::new(1.0_f32, OUTLINE_VAR),
+        egui::Stroke::new(1.0_f32, pal_outline_var()),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -1528,10 +1671,36 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                 }
             }
 
+            if app.settings_show_cursor
+                && app.dialog == Dialog::None
+                && app.tool.brush_kind().is_some()
+            {
+                if let Some(c) = app.touch.cursor_canvas {
+                    let sp = t.canvas_to_screen_pt(c);
+                    let pos = egui::pos2(sp[0], sp[1]);
+                    let r = (app.brush_params.size * 0.5 * t.fit_scale * t.zoom).max(2.0);
+                    p.circle_stroke(
+                        pos,
+                        r,
+                        egui::Stroke::new(3.0_f32, egui::Color32::from_black_alpha(130)),
+                    );
+                    p.circle_stroke(
+                        pos,
+                        r,
+                        egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
+                    );
+                    p.circle_filled(
+                        pos,
+                        1.6,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 230),
+                    );
+                }
+            }
+
             if let Some(sel) = app.canvas.selection.as_ref() {
                 if sel.outline.len() >= 2 {
                     draw_canvas_path(&p, &t, &sel.outline, true, egui::Color32::from_black_alpha(130), 4.0);
-                    draw_canvas_path(&p, &t, &sel.outline, true, PRIMARY, 1.8);
+                    draw_canvas_path(&p, &t, &sel.outline, true, pal_primary(), 1.8);
                 }
                 if let Some(bounds) = sel.bounds {
                     for (cx, cy) in [
@@ -1542,8 +1711,8 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     ] {
                         let sp = t.canvas_to_screen_pt([cx, cy]);
                         let pos = egui::pos2(sp[0], sp[1]);
-                        p.circle_filled(pos, 5.0, SURF_LOW);
-                        p.circle_filled(pos, 3.6, PRIMARY);
+                        p.circle_filled(pos, 5.0, pal_surf_low());
+                        p.circle_filled(pos, 3.6, pal_primary());
                     }
                 }
             }
@@ -1559,29 +1728,29 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     p.rect_stroke(
                         rect,
                         egui::CornerRadius::same(2),
-                        egui::Stroke::new(1.8_f32, PREVIEW),
+                        egui::Stroke::new(1.8_f32, pal_preview()),
                         egui::StrokeKind::Inside,
                     );
                 }
                 TouchMode::Lasso { points, .. } => {
-                    draw_canvas_path(&p, &t, points, true, PREVIEW, 1.8);
+                    draw_canvas_path(&p, &t, points, true, pal_preview(), 1.8);
                 }
                 TouchMode::Gradient { start, current, .. } => {
                     let a = t.canvas_to_screen_pt(*start);
                     let b = t.canvas_to_screen_pt(*current);
                     let pa = egui::pos2(a[0], a[1]);
                     let pb = egui::pos2(b[0], b[1]);
-                    p.line_segment([pa, pb], egui::Stroke::new(2.0_f32, PREVIEW));
-                    p.circle_filled(pa, 5.0, PREVIEW);
-                    p.circle_stroke(pb, 8.0, egui::Stroke::new(2.0_f32, PREVIEW));
-                    p.circle_filled(pb, 2.8, PREVIEW);
+                    p.line_segment([pa, pb], egui::Stroke::new(2.0_f32, pal_preview()));
+                    p.circle_filled(pa, 5.0, pal_preview());
+                    p.circle_stroke(pb, 8.0, egui::Stroke::new(2.0_f32, pal_preview()));
+                    p.circle_filled(pb, 2.8, pal_preview());
                 }
                 TouchMode::Shape { start, current, .. } => {
                     let a = t.canvas_to_screen_pt(*start);
                     let b = t.canvas_to_screen_pt(*current);
                     let pa = egui::pos2(a[0], a[1]);
                     let pb = egui::pos2(b[0], b[1]);
-                    let stroke = egui::Stroke::new(1.8_f32, PREVIEW);
+                    let stroke = egui::Stroke::new(1.8_f32, pal_preview());
                     match app.tool {
                         Tool::ShapeLine => {
                             p.line_segment([pa, pb], stroke);
@@ -1651,7 +1820,7 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                         draw_canvas_segment(&p, &t, a, b, ruler_soft, 1.4);
                         if let Some(anchor) = app.ruler_anchor {
                             let (aa, ab) = app.ruler.line_segment(anchor, w, h);
-                            draw_canvas_segment(&p, &t, aa, ab, PREVIEW, 1.8);
+                            draw_canvas_segment(&p, &t, aa, ab, pal_preview(), 1.8);
                         }
                     }
                     RulerKind::Circle | RulerKind::Ellipse => {
@@ -1687,20 +1856,20 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     .into_iter()
                     .map(|(lx, ly)| (cx + lx * cos - ly * sin, cy + lx * sin + ly * cos))
                     .collect::<Vec<_>>();
-                draw_canvas_path(&p, &t, &corners, true, PREVIEW, 1.2);
+                draw_canvas_path(&p, &t, &corners, true, pal_preview(), 1.2);
             }
 
             let mut top_left_y = clip.top() + 10.0;
             if matches!(app.tool, Tool::Move) && app.move_delta != (0, 0) {
                 let text = format!("Move {}, {}", app.move_delta.0, app.move_delta.1);
                 let pill = egui::Rect::from_min_size(egui::pos2(clip.left() + 12.0, top_left_y), egui::vec2(112.0, 26.0));
-                overlay_pill(&p, pill, &text, ON_SURF);
+                overlay_pill(&p, pill, &text, pal_on_surf());
                 top_left_y += 32.0;
             }
             if app.ruler.is_active() {
                 let text = format!("Ruler: {}", app.ruler.kind.label());
                 let pill = egui::Rect::from_min_size(egui::pos2(clip.left() + 12.0, top_left_y), egui::vec2(118.0, 26.0));
-                overlay_pill(&p, pill, &text, PRIMARY);
+                overlay_pill(&p, pill, &text, pal_primary());
             }
 
             if (app.view.zoom - 1.0).abs() > 0.005 || app.view.rotation.abs() > 0.005 {
@@ -1714,7 +1883,7 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(clip.right() - 128.0, pill_y),
                     egui::vec2(116.0, 26.0),
                 );
-                overlay_pill(&p, pill, &text, ON_SURF_VAR);
+                overlay_pill(&p, pill, &text, pal_on_surf_var());
             }
 
             if app.canvas.selection.is_none() && app.tool.group() == ToolGroup::Select {
@@ -1723,7 +1892,7 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                     egui::pos2(clip.left() + 12.0, clip.bottom() - 36.0),
                     egui::vec2(156.0, 26.0),
                 );
-                overlay_pill(&p, pill, text, ON_SURF_VAR);
+                overlay_pill(&p, pill, text, pal_on_surf_var());
             }
 
             if app.fullscreen {
@@ -1731,20 +1900,20 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                 let rect = egui::Rect::from_min_max(egui::pos2(er[0], er[1]), egui::pos2(er[2], er[3]));
                 let resp = ui.interact(rect, ui.id().with("fullscreen_exit"), egui::Sense::click());
                 let bg = if resp.is_pointer_button_down_on() {
-                    SURF_MAX
+                    pal_surf_max()
                 } else if resp.hovered() {
-                    SURF_HIGH
+                    pal_surf_high()
                 } else {
-                    egui::Color32::from_rgba_unmultiplied(27, 34, 40, 220)
+                    pal_surf_cont()
                 };
                 p.rect_filled(rect, egui::CornerRadius::same(16), bg);
-                p.rect_stroke(rect, egui::CornerRadius::same(16), egui::Stroke::new(1.0_f32, OUTLINE), egui::StrokeKind::Inside);
+                p.rect_stroke(rect, egui::CornerRadius::same(16), egui::Stroke::new(1.0_f32, pal_outline()), egui::StrokeKind::Inside);
                 p.text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "Exit Full",
                     egui::FontId::proportional(11.5),
-                    ON_SURF,
+                    pal_on_surf(),
                 );
                 if resp.clicked() {
                     app.fullscreen = false;
@@ -1763,13 +1932,10 @@ fn reference_window(ctx: &egui::Context, app: &mut App) {
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(win_rect.size(), egui::Sense::hover());
             let p = ui.painter_at(rect);
-            let bg = if app.settings_theme == ThemeMode::Oled {
-                egui::Color32::from_rgba_unmultiplied(8, 10, 12, 244)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(20, 25, 29, 238)
-            };
+            let base = pal_surface();
+            let bg = egui::Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 244);
             p.rect_filled(rect, egui::CornerRadius::same(12), bg);
-            p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, OUTLINE), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, pal_outline()), egui::StrokeKind::Inside);
 
             // Header bar (draggable)
             let hdr_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 24.0));
@@ -1788,7 +1954,7 @@ fn reference_window(ctx: &egui::Context, app: &mut App) {
                 egui::Align2::LEFT_CENTER,
                 if app.ref_use_image { "Reference" } else { "Overview" },
                 egui::FontId::proportional(10.0),
-                ON_SURF_VAR,
+                pal_on_surf_var(),
             );
 
             let size_resp = ui.interact(size_rect, ui.id().with("ref_size"), egui::Sense::click());
@@ -1797,14 +1963,14 @@ fn reference_window(ctx: &egui::Context, app: &mut App) {
                 egui::Align2::CENTER_CENTER,
                 if app.ref_large { "S" } else { "L" },
                 egui::FontId::proportional(10.0),
-                if size_resp.hovered() { PRIMARY } else { ON_SURF },
+                if size_resp.hovered() { pal_primary() } else { pal_on_surf() },
             );
             if size_resp.clicked() {
                 app.ref_large = !app.ref_large;
             }
 
             let close_resp = ui.interact(close_rect, ui.id().with("ref_close"), egui::Sense::click());
-            draw_icon(&p, Icon::Close, close_rect.center(), 10.5, if close_resp.hovered() { ERROR } else { ON_SURF_VAR });
+            draw_icon(&p, Icon::Close, close_rect.center(), 10.5, if close_resp.hovered() { pal_error() } else { pal_on_surf_var() });
             if close_resp.clicked() {
                 app.show_reference = false;
                 return;
@@ -1816,7 +1982,7 @@ fn reference_window(ctx: &egui::Context, app: &mut App) {
                 egui::pos2(rect.left() + img_pad, hdr_rect.bottom() + 2.0),
                 egui::pos2(rect.right() - img_pad, rect.bottom() - img_pad),
             );
-            p.rect_filled(body, egui::CornerRadius::same(7), SURF_LOW);
+            p.rect_filled(body, egui::CornerRadius::same(7), pal_surf_low());
             paint_checker(&p, body.shrink(1.0), 6.0);
 
             let tex_id = app.ref_tex.as_ref().map(|t| t.id());
@@ -1867,18 +2033,18 @@ fn toast(ctx: &egui::Context, app: &App) {
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgba_unmultiplied(33, 42, 49, 248))
-                .stroke(egui::Stroke::new(1.0_f32, OUTLINE_VAR))
+                .fill(pal_surface())
+                .stroke(egui::Stroke::new(1.0_f32, pal_outline_var()))
                 .inner_margin(egui::Margin::symmetric(12, 8))
                 .corner_radius(egui::CornerRadius::same(12))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                        ui.painter().circle_filled(r.center(), 3.5, PRIMARY);
+                        ui.painter().circle_filled(r.center(), 3.5, pal_primary());
                         ui.label(
                             egui::RichText::new(truncate(&app.status, 48))
-                                .color(ON_SURF)
+                                .color(pal_on_surf())
                                 .size(12.0),
                         );
                     });
@@ -1898,6 +2064,7 @@ fn dialog_titles(dialog: Dialog) -> (&'static str, &'static str) {
         Dialog::Filters => ("Filters", "Live preview on active layer"),
         Dialog::CanvasSetup => ("Canvas and View", "Resize, rotate and fit"),
         Dialog::Import => ("Import", "Add an image as a new layer"),
+        Dialog::Export => ("Export Artwork", "Format, dimensions, background and quality"),
         Dialog::Selection => ("Selection and Clipboard", "Fill, move, copy and paste"),
         Dialog::Ruler => ("Drawing Rulers", "Snap strokes to lines, circles and ellipses"),
         Dialog::Text => ("Text Tool", "Stamp anti-aliased vector text onto canvas"),
@@ -1918,32 +2085,32 @@ fn dialog_header(ui: &mut egui::Ui, app: &mut App, dialog: Dialog) {
     p.rect_filled(
         egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 13.0), egui::vec2(4.0, 26.0)),
         egui::CornerRadius::same(2),
-        PRIMARY,
+        pal_primary(),
     );
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y - 7.0),
         egui::Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(19.0),
-        ON_SURF,
+        pal_on_surf(),
     );
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y + 10.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
         egui::FontId::proportional(10.5),
-        ON_SURF_VAR,
+        pal_on_surf_var(),
     );
     let close_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 17.0, rect.center().y), egui::vec2(34.0, 34.0));
     let close_resp = ui.interact(close_rect, ui.id().with("dialog_close"), egui::Sense::click());
     let hovered = close_resp.hovered();
     let pressed = close_resp.is_pointer_button_down_on();
     let p = ui.painter();
-    let bg = if pressed { SURF_HIGH } else if hovered { SURF_CONT } else { egui::Color32::TRANSPARENT };
+    let bg = if pressed { pal_surf_high() } else if hovered { pal_surf_cont() } else { egui::Color32::TRANSPARENT };
     if bg != egui::Color32::TRANSPARENT {
         p.rect_filled(close_rect, egui::CornerRadius::same(10), bg);
     }
-    draw_icon(p, Icon::Close, close_rect.center(), 16.0, if hovered { ON_SURF } else { ON_SURF_VAR });
+    draw_icon(p, Icon::Close, close_rect.center(), 16.0, if hovered { pal_on_surf() } else { pal_on_surf_var() });
     if close_resp.clicked() {
         if app.dialog == Dialog::Filters {
             app.filter_action = Some(DialogAction::Cancel);
@@ -1958,10 +2125,10 @@ fn dialog_layer(ctx: &egui::Context, app: &mut App) {
         return;
     }
     let frame = egui::Frame::NONE
-        .fill(SURFACE)
+        .fill(pal_surface())
         .inner_margin(egui::Margin::same(14))
         .corner_radius(egui::CornerRadius::same(20))
-        .stroke(egui::Stroke::new(1.0_f32, OUTLINE_VAR));
+        .stroke(egui::Stroke::new(1.0_f32, pal_outline_var()));
     let opened = app.dialog;
     let content_w = (app.screen_pt[0] - 52.0).clamp(290.0, 440.0);
     let scroll_h = (app.screen_pt[1] - 160.0).clamp(180.0, 660.0);
@@ -2008,6 +2175,7 @@ fn dialog_contents(ui: &mut egui::Ui, app: &mut App) {
         Dialog::Filters => filters_dialog(ui, app),
         Dialog::CanvasSetup => canvas_setup_dialog(ui, app),
         Dialog::Import => import_dialog(ui, app),
+        Dialog::Export => export_dialog(ui, app),
         Dialog::Selection => selection_dialog(ui, app),
         Dialog::Ruler => ruler_dialog(ui, app),
         Dialog::Text => text_dialog(ui, app),
@@ -2038,7 +2206,7 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
             egui::RichText::new(format!("{} x {} px", app.canvas.width, app.canvas.height))
                 .size(18.0)
                 .strong()
-                .color(ON_SURF),
+                .color(pal_on_surf()),
         );
         ui.add_space(2.0);
         hint_text(ui, &format!("{} layers  /  {}", layers, if app.dirty { "Unsaved edits" } else { "All changes saved" }));
@@ -2056,13 +2224,11 @@ fn menu_dialog(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         if m3_button_sized(ui, "Export PNG", BtnKind::Tonal, true, egui::vec2(half, 36.0), 12.5).clicked() {
-            app.close_dialog();
-            app.export_image(false);
+            app.open_export(false);
             return;
         }
         if m3_button_sized(ui, "Export JPEG", BtnKind::Tonal, true, egui::vec2(half, 36.0), 12.5).clicked() {
-            app.close_dialog();
-            app.export_image(true);
+            app.open_export(true);
             return;
         }
     });
@@ -2112,6 +2278,7 @@ enum GalleryAction {
     ConfirmRename(String),
     CancelRename,
     Duplicate(String),
+    Export(String),
 }
 
 fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
@@ -2144,7 +2311,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
         if stepper_slider(ui, "Width", &mut nw, 64, 4096, 64, "px") {}
         if stepper_slider(ui, "Height", &mut nh, 64, 4096, 64, "px") {}
         ui.add_space(2.0);
-        ui.label(egui::RichText::new("Background").size(11.5).color(ON_SURF_VAR));
+        ui.label(egui::RichText::new("Background").size(11.5).color(pal_on_surf_var()));
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
@@ -2185,8 +2352,8 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
     let mut action: Option<GalleryAction> = None;
     if let Some(target) = app.rename_target.clone() {
         card(ui, |ui| {
-            ui.label(egui::RichText::new(format!("Rename: {}", truncate(&target, 24))).size(12.0).strong().color(PRIMARY));
-            ui.label(egui::RichText::new(format!("Name: {}", app.rename_buf)).size(16.0).color(ON_SURF));
+            ui.label(egui::RichText::new(format!("Rename: {}", truncate(&target, 24))).size(12.0).strong().color(pal_primary()));
+            ui.label(egui::RichText::new(format!("Name: {}", app.rename_buf)).size(16.0).color(pal_on_surf()));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                 for ch in " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".chars() {
@@ -2220,7 +2387,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             if m3_small_button(ui, "Prev", BtnKind::Outlined, app.gallery_page > 0).clicked() {
                 app.gallery_page = app.gallery_page.saturating_sub(1);
             }
-            ui.label(egui::RichText::new(format!("Page {}/{}", app.gallery_page + 1, pages)).size(12.0).color(ON_SURF_VAR));
+            ui.label(egui::RichText::new(format!("Page {}/{}", app.gallery_page + 1, pages)).size(12.0).color(pal_on_surf_var()));
             if m3_small_button(ui, "Next", BtnKind::Outlined, app.gallery_page + 1 < pages).clicked() {
                 app.gallery_page = (app.gallery_page + 1).min(pages - 1);
             }
@@ -2256,7 +2423,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                             let thumb_size = egui::vec2(ui.available_width(), (card_w * 0.55).clamp(64.0, 100.0));
                             let (thumb_rect, thumb_resp) = ui.allocate_exact_size(thumb_size, egui::Sense::click());
                             let p = ui.painter();
-                            p.rect_filled(thumb_rect, egui::CornerRadius::same(10), SURF_LOW);
+                            p.rect_filled(thumb_rect, egui::CornerRadius::same(10), pal_surf_low());
                             paint_checker(p, thumb_rect.shrink(1.0), 7.0);
                             if let Some(tid) = thumb_id {
                                 p.image(tid, thumb_rect.shrink(1.0), uv_rect(), egui::Color32::WHITE);
@@ -2264,7 +2431,7 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                             p.rect_stroke(
                                 thumb_rect,
                                 egui::CornerRadius::same(10),
-                                egui::Stroke::new(1.0_f32, if is_current { PRIMARY } else { OUTLINE_VAR }),
+                                egui::Stroke::new(1.0_f32, if is_current { pal_primary() } else { pal_outline_var() }),
                                 egui::StrokeKind::Inside,
                             );
                             if thumb_resp.clicked() {
@@ -2275,12 +2442,12 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                                 egui::RichText::new(truncate(entry.info.display_name(), if is_current { 18 } else { 22 }))
                                     .size(11.5)
                                     .strong()
-                                    .color(if is_current { PRIMARY } else { ON_SURF }),
+                                    .color(if is_current { pal_primary() } else { pal_on_surf() }),
                             );
-                            ui.label(egui::RichText::new(dims).size(9.5).color(ON_SURF_VAR));
+                            ui.label(egui::RichText::new(dims).size(9.5).color(pal_on_surf_var()));
                             ui.add_space(6.0);
                             if confirming {
-                                ui.label(egui::RichText::new("Delete this project?").size(10.0).color(ERROR));
+                                ui.label(egui::RichText::new("Delete this project?").size(10.0).color(pal_error()));
                                 ui.add_space(2.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -2292,10 +2459,13 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
                                     }
                                 });
                             } else {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                                     if m3_small_button(ui, "Open", BtnKind::Tonal, true).clicked() {
                                         card_action = Some(GalleryAction::Open(id.clone()));
+                                    }
+                                    if m3_small_button(ui, "Export", BtnKind::Tonal, true).clicked() {
+                                        card_action = Some(GalleryAction::Export(id.clone()));
                                     }
                                     if m3_small_button(ui, "Rename", BtnKind::Outlined, true).clicked() {
                                         card_action = Some(GalleryAction::AskRename(id.clone()));
@@ -2355,6 +2525,14 @@ fn gallery_dialog(ui: &mut egui::Ui, app: &mut App) {
             Some(GalleryAction::Duplicate(id)) => {
                 app.duplicate_gallery_project(&id);
             }
+            Some(GalleryAction::Export(id)) => {
+                app.confirm_delete = None;
+                app.open_project(id);
+                if app.dialog == Dialog::None {
+                    app.open_export(false);
+                    return;
+                }
+            }
             None => {}
         }
     }
@@ -2405,8 +2583,8 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
     section_label(ui, "Stack");
     for row in &rows {
         let selected = row.id == active_id;
-        let frame_fill = if selected { egui::Color32::from_rgb(25, 40, 47) } else { SURF_CONT };
-        let frame_stroke = if selected { egui::Stroke::new(1.0_f32, PRIMARY) } else { egui::Stroke::new(1.0_f32, OUTLINE_VAR) };
+        let frame_fill = if selected { mix(pal_surface(), pal_primary(), 0.16) } else { pal_surf_cont() };
+        let frame_stroke = if selected { egui::Stroke::new(1.0_f32, pal_primary()) } else { egui::Stroke::new(1.0_f32, pal_outline_var()) };
         egui::Frame::NONE.fill(frame_fill).stroke(frame_stroke).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -2417,12 +2595,12 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
                 }
                 let (thumb_rect, thumb_resp) = ui.allocate_exact_size(egui::vec2(46.0, 38.0), egui::Sense::click());
                 let p = ui.painter();
-                p.rect_filled(thumb_rect, egui::CornerRadius::same(8), SURF_LOW);
+                p.rect_filled(thumb_rect, egui::CornerRadius::same(8), pal_surf_low());
                 paint_checker(p, thumb_rect.shrink(1.0), 5.0);
                 if let Some(tex) = row.tex {
                     p.image(tex, thumb_rect.shrink(1.0), uv_rect(), egui::Color32::WHITE);
                 }
-                p.rect_stroke(thumb_rect, egui::CornerRadius::same(8), egui::Stroke::new(1.0_f32, if selected { PRIMARY } else { OUTLINE_VAR }), egui::StrokeKind::Inside);
+                p.rect_stroke(thumb_rect, egui::CornerRadius::same(8), egui::Stroke::new(1.0_f32, if selected { pal_primary() } else { pal_outline_var() }), egui::StrokeKind::Inside);
                 if thumb_resp.clicked() {
                     if let Some(idx) = app.canvas.layer_index_by_id(row.id) {
                         select = Some(idx);
@@ -2435,8 +2613,8 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
                 meta.push_str(&format!("  /  {}%", (row.opacity * 100.0).round() as i32));
                 if row.alpha_locked { meta.push_str("  /  A"); }
                 if row.clipping { meta.push_str("  /  Clip"); }
-                p.text(egui::pos2(text_rect.left(), text_rect.top() + 10.0), egui::Align2::LEFT_CENTER, truncate(&row.name, 18), egui::FontId::proportional(13.0), if selected { ON_SURF } else { ON_SURF_VAR });
-                p.text(egui::pos2(text_rect.left(), text_rect.top() + 28.0), egui::Align2::LEFT_CENTER, meta, egui::FontId::proportional(10.0), ON_SURF_VAR);
+                p.text(egui::pos2(text_rect.left(), text_rect.top() + 10.0), egui::Align2::LEFT_CENTER, truncate(&row.name, 18), egui::FontId::proportional(13.0), if selected { pal_on_surf() } else { pal_on_surf_var() });
+                p.text(egui::pos2(text_rect.left(), text_rect.top() + 28.0), egui::Align2::LEFT_CENTER, meta, egui::FontId::proportional(10.0), pal_on_surf_var());
                 if text_resp.clicked() {
                     if let Some(idx) = app.canvas.layer_index_by_id(row.id) {
                         select = Some(idx);
@@ -2462,14 +2640,14 @@ fn layers_dialog(ui: &mut egui::Ui, app: &mut App) {
     let mut alpha_locked = app.canvas.layers[active_idx].alpha_locked;
     let mut clipping = app.canvas.layers[active_idx].clipping;
     card(ui, |ui| {
-        ui.label(egui::RichText::new(truncate(&layer_name, 24)).size(14.0).strong().color(ON_SURF));
+        ui.label(egui::RichText::new(truncate(&layer_name, 24)).size(14.0).strong().color(pal_on_surf()));
         ui.add_space(4.0);
         if m3_slider(ui, "Opacity", &mut opacity, 0.0, 1.0, ValFmt::Percent, "") {
             app.begin_layer_edit();
             app.set_layer_opacity_live(layer_id, opacity);
         }
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Blend").size(12.0).color(ON_SURF_VAR));
+            ui.label(egui::RichText::new("Blend").size(12.0).color(pal_on_surf_var()));
             let mut new_blend: Option<BlendMode> = None;
             egui::ComboBox::from_id_salt("layer_blend")
                 .selected_text(blend.label())
@@ -2550,15 +2728,15 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
-        paint_swatch(ui.painter(), sw_rect, current, OUTLINE, 14);
+        paint_swatch(ui.painter(), sw_rect, current, pal_outline(), 14);
         ui.vertical(|ui| {
             ui.label(egui::RichText::new(if app.hex_editing {
                 format!("#{}", app.hex_buf)
             } else {
                 current.to_hex()
-            }).size(18.0).strong().color(ON_SURF));
-            ui.label(egui::RichText::new(format!("RGB {}, {}, {}  A {}", current.r, current.g, current.b, current.a)).size(10.5).color(ON_SURF_VAR));
-            ui.label(egui::RichText::new(if app.color_target_secondary { "Editing secondary" } else { "Editing primary" }).size(10.5).color(PRIMARY));
+            }).size(18.0).strong().color(pal_on_surf()));
+            ui.label(egui::RichText::new(format!("RGB {}, {}, {}  A {}", current.r, current.g, current.b, current.a)).size(10.5).color(pal_on_surf_var()));
+            ui.label(egui::RichText::new(if app.color_target_secondary { "Editing secondary" } else { "Editing primary" }).size(10.5).color(pal_primary()));
         });
     });
     ui.add_space(8.0);
@@ -2608,7 +2786,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(1, 3, 2);
         ui.painter().add(egui::Shape::mesh(mesh));
-        ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(sv_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0_f32, pal_outline_var()), egui::StrokeKind::Inside);
         if sv_resp.clicked() || sv_resp.dragged() {
             if let Some(pos) = sv_resp.interact_pointer_pos() {
                 let s = ((pos.x - sv_rect.min.x) / sv_rect.width()).clamp(0.0, 1.0);
@@ -2634,7 +2812,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
             );
             ui.painter().rect_filled(r, 0.0, to_color32(c));
         }
-        ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(hue_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, pal_outline_var()), egui::StrokeKind::Inside);
         if hue_resp.clicked() || hue_resp.dragged() {
             if let Some(pos) = hue_resp.interact_pointer_pos() {
                 let t = ((pos.x - hue_rect.min.x) / hue_rect.width()).clamp(0.0, 1.0);
@@ -2663,7 +2841,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
             );
             ui.painter().rect_filled(r, 0.0, c);
         }
-        ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, OUTLINE_VAR), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(alpha_rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0_f32, pal_outline_var()), egui::StrokeKind::Inside);
         if alpha_resp.clicked() || alpha_resp.dragged() {
             if let Some(pos) = alpha_resp.interact_pointer_pos() {
                 let t = ((pos.x - alpha_rect.min.x) / alpha_rect.width()).clamp(0.0, 1.0);
@@ -2701,7 +2879,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for c in &app.recent_colors {
-            if swatch_button(ui, *c, egui::vec2(26.0, 26.0), false, OUTLINE_VAR).clicked() {
+            if swatch_button(ui, *c, egui::vec2(26.0, 26.0), false, pal_outline_var()).clicked() {
                 picked = Some(*c);
             }
         }
@@ -2711,7 +2889,7 @@ fn color_dialog(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (idx, c) in palette.iter().enumerate() {
-            if swatch_button(ui, *c, egui::vec2(26.0, 26.0), app.palette_sel == Some(idx), if app.palette_sel == Some(idx) { PRIMARY } else { OUTLINE_VAR }).clicked() {
+            if swatch_button(ui, *c, egui::vec2(26.0, 26.0), app.palette_sel == Some(idx), if app.palette_sel == Some(idx) { pal_primary() } else { pal_outline_var() }).clicked() {
                 app.palette_sel = Some(idx);
                 picked = Some(*c);
             }
@@ -2781,7 +2959,7 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     if app.brush_searching {
-        ui.label(egui::RichText::new(format!("Filter: {}", app.brush_search)).size(12.0).color(ON_SURF));
+        ui.label(egui::RichText::new(format!("Filter: {}", app.brush_search)).size(12.0).color(pal_on_surf()));
         for row in ["abcdefghi", "jklmnopqr", "stuvwxyz0", "123456789"] {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
@@ -2850,16 +3028,16 @@ fn brush_dialog(ui: &mut egui::Ui, app: &mut App) {
             let selected = app.brush == kind;
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(bw, 52.0), egui::Sense::click());
             let p = ui.painter();
-            let bg = if selected { PRIMARY_CONT } else if resp.hovered() { SURF_HIGH } else { SURF_CONT };
-            let border = if selected { PRIMARY } else { OUTLINE_VAR };
+            let bg = if selected { pal_primary_cont() } else if resp.hovered() { pal_surf_high() } else { pal_surf_cont() };
+            let border = if selected { pal_primary() } else { pal_outline_var() };
             p.rect_filled(rect, egui::CornerRadius::same(12), bg);
             p.rect_stroke(rect, egui::CornerRadius::same(12), egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
             let icon = if kind.is_eraser() { Icon::Eraser } else if kind == BrushKind::Smudge { Icon::Smudge } else if kind == BrushKind::Blur { Icon::Blur } else { Icon::Brush };
-            draw_icon(p, icon, egui::pos2(rect.left() + 20.0, rect.center().y), 18.0, if selected { ON_PRIMARY_CONT } else { ON_SURF_VAR });
-            p.text(egui::pos2(rect.left() + 40.0, rect.center().y - 7.0), egui::Align2::LEFT_CENTER, kind.label(), egui::FontId::proportional(12.5), if selected { ON_PRIMARY_CONT } else { ON_SURF });
-            p.text(egui::pos2(rect.left() + 40.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, truncate(kind.tagline(), 18), egui::FontId::proportional(9.0), if selected { ON_PRIMARY_CONT } else { ON_SURF_VAR });
+            draw_icon(p, icon, egui::pos2(rect.left() + 20.0, rect.center().y), 18.0, if selected { pal_on_primary_cont() } else { pal_on_surf_var() });
+            p.text(egui::pos2(rect.left() + 40.0, rect.center().y - 7.0), egui::Align2::LEFT_CENTER, kind.label(), egui::FontId::proportional(12.5), if selected { pal_on_primary_cont() } else { pal_on_surf() });
+            p.text(egui::pos2(rect.left() + 40.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, truncate(kind.tagline(), 18), egui::FontId::proportional(9.0), if selected { pal_on_primary_cont() } else { pal_on_surf_var() });
             let preview_x0 = rect.right() - 34.0;
-            let stroke_col = if selected { ON_PRIMARY_CONT } else { PRIMARY };
+            let stroke_col = if selected { pal_on_primary_cont() } else { pal_primary() };
             let sw = match kind {
                 BrushKind::Pen | BrushKind::Ink | BrushKind::Calligraphy | BrushKind::Pixel => 2.0_f32,
                 BrushKind::Marker | BrushKind::Brush | BrushKind::Airbrush | BrushKind::Watercolor | BrushKind::Neon => 5.0_f32,
@@ -3085,7 +3263,7 @@ fn import_dialog(ui: &mut egui::Ui, app: &mut App) {
                     let text_w = (ui.available_width() - 134.0).max(60.0);
                     ui.add_sized(
                         egui::vec2(text_w, 28.0),
-                        egui::Label::new(egui::RichText::new(name).size(12.5).color(ON_SURF)).truncate(),
+                        egui::Label::new(egui::RichText::new(name).size(12.5).color(pal_on_surf())).truncate(),
                     );
                     if m3_small_button(ui, "Layer", BtnKind::Tonal, true).clicked() {
                         chosen_layer = Some(i);
@@ -3116,6 +3294,117 @@ fn import_dialog(ui: &mut egui::Ui, app: &mut App) {
     }
 }
 
+fn export_dialog(ui: &mut egui::Ui, app: &mut App) {
+    section_label(ui, "Format");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (fmt, label) in [(ExportFormat::Png, "PNG"), (ExportFormat::Jpeg, "JPEG")] {
+            if chip(ui, label, app.export_format == fmt, true).clicked() {
+                app.export_format = fmt;
+            }
+        }
+    });
+    ui.add_space(8.0);
+
+    section_label(ui, "Dimensions");
+    card(ui, |ui| {
+        let mut pct = app.export_scale * 100.0;
+        if m3_slider(ui, "Scale", &mut pct, 10.0, 200.0, ValFmt::Int, "%") {
+            app.export_scale = (pct / 100.0).clamp(0.1, 2.0);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for p in [25u32, 50, 75, 100, 150, 200] {
+                let selected = (app.export_scale * 100.0 - p as f32).abs() < 0.5;
+                if chip(ui, &format!("{p}%"), selected, true).clicked() {
+                    app.export_scale = p as f32 / 100.0;
+                }
+            }
+        });
+        let ow = ((app.canvas.width as f32 * app.export_scale).round() as u32).max(1);
+        let oh = ((app.canvas.height as f32 * app.export_scale).round() as u32).max(1);
+        ui.add_space(2.0);
+        hint_text(
+            ui,
+            &format!(
+                "Output: {ow} x {oh} px  (canvas {} x {})",
+                app.canvas.width, app.canvas.height
+            ),
+        );
+    });
+    ui.add_space(8.0);
+
+    section_label(ui, "Quality and background");
+    card(ui, |ui| {
+        if app.export_format == ExportFormat::Jpeg {
+            let mut q = app.export_quality;
+            if m3_slider(ui, "JPEG quality", &mut q, 40.0, 100.0, ValFmt::Int, "") {
+                app.export_quality = q;
+            }
+        }
+        if app.export_format == ExportFormat::Png {
+            setting_toggle(
+                ui,
+                "Transparent background",
+                "Keep the alpha channel in the PNG file",
+                &mut app.export_transparent,
+            );
+            ui.add_space(5.0);
+        }
+        if app.export_format == ExportFormat::Jpeg || !app.export_transparent {
+            hint_text(ui, "Flatten onto background color");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                for (col, label) in [
+                    (Color::WHITE, "White"),
+                    (Color::BLACK, "Black"),
+                    (app.secondary, "Secondary"),
+                ] {
+                    if swatch_button(ui, col, egui::vec2(34.0, 34.0), app.export_background == col, pal_outline()).clicked() {
+                        app.export_background = col;
+                    }
+                    ui.label(egui::RichText::new(label).size(10.0).color(pal_on_surf_var()));
+                }
+            });
+        }
+    });
+    ui.add_space(8.0);
+
+    section_label(ui, "Destination");
+    card(ui, |ui| {
+        hint_text(ui, &format!("Folder: {}", app.export_dir.display()));
+        hint_text(
+            ui,
+            &format!(
+                "File: Doodle_<project>_<timestamp>.{}",
+                app.export_format.extension()
+            ),
+        );
+    });
+    ui.add_space(10.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let half = ((ui.available_width() - 8.0) * 0.5).max(80.0);
+        if m3_button_sized(ui, "Cancel", BtnKind::Outlined, true, egui::vec2(half, 38.0), 12.5).clicked() {
+            app.close_dialog();
+        }
+        if m3_button_sized(
+            ui,
+            &format!("Export {}", app.export_format.label()),
+            BtnKind::Filled,
+            true,
+            egui::vec2(ui.available_width(), 38.0),
+            12.5,
+        )
+        .clicked()
+        {
+            app.export_now();
+        }
+    });
+}
+
 fn selection_dialog(ui: &mut egui::Ui, app: &mut App) {
     let has_sel = app.canvas.selection.is_some();
     let clip_info = match &app.clipboard {
@@ -3123,7 +3412,7 @@ fn selection_dialog(ui: &mut egui::Ui, app: &mut App) {
         None => "Clipboard is empty".to_string(),
     };
     card(ui, |ui| {
-        ui.label(egui::RichText::new(if has_sel { "An area is selected" } else { "No active selection" }).size(14.0).strong().color(ON_SURF));
+        ui.label(egui::RichText::new(if has_sel { "An area is selected" } else { "No active selection" }).size(14.0).strong().color(pal_on_surf()));
         ui.add_space(2.0);
         hint_text(ui, &clip_info);
     });
@@ -3210,28 +3499,28 @@ fn help_dialog(ui: &mut egui::Ui, app: &mut App) {
 fn setting_toggle(ui: &mut egui::Ui, label: &str, desc: &str, value: &mut bool) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(12), if resp.hovered() { SURF_HIGH } else { SURF_CONT });
+    p.rect_filled(rect, egui::CornerRadius::same(12), if resp.hovered() { pal_surf_high() } else { pal_surf_cont() });
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.0),
-        ON_SURF,
+        pal_on_surf(),
     );
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y + 9.0),
         egui::Align2::LEFT_CENTER,
         desc,
         egui::FontId::proportional(9.5),
-        ON_SURF_VAR,
+        pal_on_surf_var(),
     );
     let sw = egui::Rect::from_min_size(
         egui::pos2(rect.right() - 52.0, rect.center().y - 11.0),
         egui::vec2(40.0, 22.0),
     );
-    p.rect_filled(sw, egui::CornerRadius::same(11), if *value { PRIMARY } else { OUTLINE_VAR });
+    p.rect_filled(sw, egui::CornerRadius::same(11), if *value { pal_primary() } else { pal_outline_var() });
     let knob_cx = if *value { sw.right() - 11.0 } else { sw.left() + 11.0 };
-    p.circle_filled(egui::pos2(knob_cx, sw.center().y), 8.0, if *value { ON_PRIMARY } else { ON_SURF });
+    p.circle_filled(egui::pos2(knob_cx, sw.center().y), 8.0, if *value { pal_on_primary() } else { pal_on_surf() });
     if resp.clicked() {
         *value = !*value;
     }
@@ -3378,7 +3667,7 @@ fn text_dialog(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
             let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 6);
+            paint_swatch(ui.painter(), sw_rect, app.primary, pal_outline(), 6);
         });
         m3_slider(ui, "Size", &mut app.text_opts.size, 12.0, 240.0, ValFmt::Int, " px");
         let mut weight_pct = app.text_opts.weight * 100.0;
@@ -3516,7 +3805,7 @@ fn panels_dialog(ui: &mut egui::Ui, app: &mut App) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 5);
+            paint_swatch(ui.painter(), sw_rect, app.primary, pal_outline(), 5);
             hint_text(ui, "Border uses the active primary color");
         });
     });
@@ -3565,7 +3854,7 @@ fn materials_dialog(ui: &mut egui::Ui, app: &mut App) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let (sw_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-            paint_swatch(ui.painter(), sw_rect, app.primary, OUTLINE, 5);
+            paint_swatch(ui.painter(), sw_rect, app.primary, pal_outline(), 5);
             hint_text(ui, "Uses primary color and active selection");
         });
     });
@@ -3606,7 +3895,7 @@ fn playback_dialog(ui: &mut egui::Ui, app: &mut App) {
         let box_h = 220.0;
         let (frame_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), box_h), egui::Sense::hover());
         let p = ui.painter();
-        p.rect_filled(frame_rect, egui::CornerRadius::same(10), SURF_LOW);
+        p.rect_filled(frame_rect, egui::CornerRadius::same(10), pal_surf_low());
         paint_checker(p, frame_rect.shrink(1.0), 8.0);
         if let (Some(tex), Some(frame)) = (app.playback_tex.as_ref(), app.playback.get(app.playback_index)) {
             let iw = frame.width.max(1) as f32;
@@ -3622,7 +3911,7 @@ fn playback_dialog(ui: &mut egui::Ui, app: &mut App) {
                 egui::Align2::CENTER_CENTER,
                 "Draw something to record playback",
                 egui::FontId::proportional(12.0),
-                ON_SURF_VAR,
+                pal_on_surf_var(),
             );
         }
     });
@@ -3678,7 +3967,7 @@ fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
     section_label(ui, "Appearance");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        for mode in [ThemeMode::Dark, ThemeMode::Oled] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Oled] {
             if chip(ui, mode.label(), app.settings_theme == mode, true).clicked() {
                 app.settings_theme = mode;
                 app.save_user_settings();
@@ -3697,6 +3986,8 @@ fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
     setting_toggle(ui, "Three-finger tap redo", "Quickly tap with three fingers to redo", &mut app.settings_three_finger_redo);
     ui.add_space(5.0);
     setting_toggle(ui, "Pressure sensitivity", "Stylus pressure scales brush size and opacity", &mut app.settings_pressure);
+    ui.add_space(5.0);
+    setting_toggle(ui, "Show brush cursor", "Outline the active brush size while drawing on canvas", &mut app.settings_show_cursor);
     ui.add_space(8.0);
 
     section_label(ui, "Canvas");
@@ -3717,7 +4008,19 @@ fn settings_dialog(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(8.0);
 
     section_label(ui, "Storage");
-    setting_toggle(ui, "Autosave on pause", "Save the current project when the app backgrounds", &mut app.settings_autosave);
+    setting_toggle(ui, "Autosave", "Save periodically while drawing and when the app backgrounds", &mut app.settings_autosave);
+    ui.add_space(6.0);
+    if m3_button_sized(ui, "Clear temp files and caches", BtnKind::Tonal, true, egui::vec2(ui.available_width(), 36.0), 12.0).clicked() {
+        app.cleanup_caches();
+    }
+    ui.add_space(4.0);
+    hint_text(ui, "Projects are saved transactionally; interrupted saves are recovered on launch.");
+    ui.add_space(8.0);
+
+    section_label(ui, "Other");
+    if m3_button_sized(ui, "Reset all settings", BtnKind::Outlined, true, egui::vec2(ui.available_width(), 36.0), 12.0).clicked() {
+        app.reset_settings();
+    }
     ui.add_space(10.0);
     if m3_button_sized(ui, "Done", BtnKind::Filled, true, egui::vec2(ui.available_width(), 36.0), 12.5).clicked() {
         app.close_dialog();

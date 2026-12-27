@@ -4,7 +4,7 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 
 ## Features
 
-- Original Material 3 studio UI (Dark & OLED Black themes, persistent settings): compact top bar with Ruler & Fullscreen toggles, 10 tool groups, contextual action strip, dual size/opacity sliders, overlapping primary/secondary color chips, and modal dialogs.
+- Original Material 3 studio UI (Dark, Light & OLED Black themes with palette tokens, persistent settings): compact top bar with Ruler & Fullscreen toggles, 10 tool groups, contextual action strip, dual size/opacity sliders, overlapping primary/secondary color chips, and modal dialogs.
 - 16 pressure-sensitive brushes: pen, pencil, marker, paint brush, airbrush, ink, calligraphy, chalk, charcoal, pastel, watercolor, neon, pixel, eraser, smudge, blur; brush search, recently used brushes, stroke previews, per-brush parameter memory, pressure dynamics, stabilizer, grain, and symmetry (vertical, horizontal, both, radial).
 - Drawing rulers with exact mathematical snapping: Straight, Parallel, Circle, and Ellipse guides with live canvas overlays, angle/radius/center controls, and quick presets.
 - Tools: bucket fill (contiguous/global, tolerance, all-layer sampling, alpha lock), linear/radial gradient, eyedropper, move tool, **Layer Transform** dialog (premultiplied bilinear scale, rotate, offset, flip H/V with live preview), **Shape tools** (line, rectangle, ellipse with outline/filled & live preview), **Vector Text tool** (pure-Rust anti-aliased ASCII stroke font, multi-line, alignment, weight, rotation, on-screen keypad, live canvas preview, new-layer option), rectangle/lasso selection, magic wand with boolean modes (Replace/Add/Subtract/Intersect), select all, invert, fill, copy/cut/paste, and delete selection.
@@ -16,8 +16,9 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 - 17 filters across five categories with live preview: brightness/contrast, hue/saturation, vibrance, temperature, invert, grayscale, sepia, blur, sharpen, emboss, edge detect, posterize, threshold, vignette, noise, pixelate, chromatic shift.
 - Layer stack with thumbnails, opacity, 18 blend modes, visibility, alpha lock, clipping masks, flip horizontal/vertical, duplicate, reorder, merge down, merge visible, clear, and delete.
 - Canvas operations: resize, rotate 90, flip horizontal/vertical, trim transparent edges, presets, custom size, grid overlay, and five background styles (white, paper, blueprint, dark, transparent).
-- Multi-project gallery with thumbnails, paging, rename, duplicate, delete, sorting (Recent/Oldest/Name/Size), PNG/JPEG export, and image import as a fitted new layer or floating reference.
-- Undo/redo history (plus configurable 2-finger tap undo & 3-finger tap redo), atomic project saves with orphaned layer cleanup, autosave on pause/destroy and before project/filter transitions, persistent `settings.json`, fullscreen canvas mode, and view pan/zoom/rotation with two-finger gestures.
+- Multi-project gallery with thumbnails, paging, rename, duplicate, delete, per-project export, sorting (Recent/Oldest/Name/Size), and image import as a fitted new layer or floating reference.
+- Export dialog with PNG/JPEG format, 10-200% output scale, JPEG quality, transparent or flattened background, and destination confirmation.
+- Undo/redo history (plus configurable 2-finger tap undo & 3-finger tap redo), transactional project saves with staged directory swaps and automatic recovery of interrupted saves, periodic autosave plus save on pause/destroy and before project/filter transitions, persistent `settings.json` (including selectable brush cursor, cache cleanup and reset), fullscreen canvas mode, and view pan/zoom/rotation with two-finger gestures.
 
 ## Controls
 

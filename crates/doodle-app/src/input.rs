@@ -57,6 +57,7 @@ pub enum TouchMode {
 pub struct TouchState {
     pub mode: TouchMode,
     pub egui_pos_px: Option<[f32; 2]>,
+    pub cursor_canvas: Option<[f32; 2]>,
     pub tap_start_time: f64,
     pub tap_max_pointers: usize,
     pub tap_start_positions: Vec<(i32, [f32; 2])>,
@@ -68,6 +69,7 @@ impl Default for TouchState {
         Self {
             mode: TouchMode::Idle,
             egui_pos_px: None,
+            cursor_canvas: None,
             tap_start_time: 0.0,
             tap_max_pointers: 0,
             tap_start_positions: Vec::new(),
@@ -80,6 +82,7 @@ impl TouchState {
     pub fn reset(&mut self) {
         self.mode = TouchMode::Idle;
         self.egui_pos_px = None;
+        self.cursor_canvas = None;
         self.tap_start_time = 0.0;
         self.tap_max_pointers = 0;
         self.tap_start_positions.clear();
@@ -150,6 +153,7 @@ impl App {
 
     fn cancel_current_mode(&mut self) {
         let old = std::mem::replace(&mut self.touch.mode, TouchMode::Idle);
+        self.touch.cursor_canvas = None;
         match old {
             TouchMode::Egui { down, .. } => {
                 if down {
@@ -254,6 +258,14 @@ impl App {
                 }
             }
             MotionAction::Move => {
+                if !matches!(
+                    self.touch.mode,
+                    TouchMode::Egui { .. } | TouchMode::Gesture { .. } | TouchMode::Idle
+                ) {
+                    if let Some((pos_px, _)) = action_pos {
+                        self.touch.cursor_canvas = Some(self.canvas_pt(pos_px));
+                    }
+                }
                 if self.touch.tap_max_pointers >= 2 && !self.touch.tap_moved {
                     let threshold = (16.0 * self.ppp).max(12.0);
                     let th2 = threshold * threshold;
@@ -572,6 +584,7 @@ impl App {
                     TouchMode::Idle => {}
                 }
                 if is_last_finger {
+                    self.touch.cursor_canvas = None;
                     let elapsed = time - self.touch.tap_start_time;
                     let max_p = self.touch.tap_max_pointers;
                     let moved = self.touch.tap_moved;
@@ -587,6 +600,7 @@ impl App {
             }
             MotionAction::Cancel | MotionAction::Outside => {
                 self.cancel_current_mode();
+                self.touch.cursor_canvas = None;
                 if self.canvas.edit_active() {
                     self.canvas.edit_cancel();
                 }
@@ -596,6 +610,7 @@ impl App {
     }
 
     fn start_gesture(&mut self, me: &MotionEvent<'_>) {
+        self.touch.cursor_canvas = None;
         if self.canvas.edit_active() {
             self.stroke.cancel(&mut self.canvas);
             self.ruler_anchor = None;
@@ -626,6 +641,7 @@ impl App {
         let inside = c[0] >= 0.0 && c[1] >= 0.0 && c[0] < cw && c[1] < ch;
         let pr = if self.settings_pressure && pressure > 0.0 { pressure } else { 1.0 };
         let mut mode = TouchMode::CanvasNoop { pointer_id };
+        self.touch.cursor_canvas = Some(c);
 
         if let Some(kind) = self.tool.brush_kind() {
             self.ruler_anchor = Some((c[0], c[1]));

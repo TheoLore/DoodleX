@@ -13,9 +13,10 @@ use doodle_core::history::{History, HistoryEntry};
 use doodle_core::ops::{self, Clipboard};
 use doodle_core::playback::PlaybackRecorder;
 use doodle_core::project::{
-    delete_project, duplicate_project, export_jpeg, export_png, fit_center_rgba, import_image_file,
-    list_projects, load_project, make_thumbnail, new_project_id, project_exists, rename_project,
-    save_project, save_project_named, sort_projects, ProjectInfo, ProjectSort,
+    cleanup_stale_artifacts, delete_project, duplicate_project, export_canvas, fit_center_rgba,
+    import_image_file, list_projects, load_project, make_thumbnail, new_project_id, project_exists,
+    recover_projects, rename_project, save_project, save_project_named, sort_projects,
+    ExportFormat, ExportOptions, ProjectInfo, ProjectSort,
 };
 use doodle_core::ruler::Ruler;
 use doodle_core::selection::{Selection, SelectionMode};
@@ -311,6 +312,7 @@ pub enum Dialog {
     Filters,
     CanvasSetup,
     Import,
+    Export,
     Selection,
     Ruler,
     Text,
@@ -483,7 +485,14 @@ pub struct App {
     pub settings_two_finger_undo: bool,
     pub settings_three_finger_redo: bool,
     pub settings_theme: ThemeMode,
+    pub settings_show_cursor: bool,
     pub settings_path: PathBuf,
+    pub last_autosave: f64,
+    pub export_format: ExportFormat,
+    pub export_scale: f32,
+    pub export_quality: f32,
+    pub export_transparent: bool,
+    pub export_background: Color,
     pub show_reference: bool,
     pub ref_pos: [f32; 2],
     pub ref_large: bool,
@@ -564,6 +573,7 @@ impl App {
             grid_step: self.settings_grid_step,
             autosave: self.settings_autosave,
             compact_toolbar: self.settings_compact,
+            show_cursor: self.settings_show_cursor,
         }
     }
 
@@ -773,6 +783,7 @@ impl App {
             .map(|p| p.join("settings.json"))
             .unwrap_or_else(|| projects_dir.join("settings.json"));
         let loaded_settings = load_settings(&settings_path);
+        let recovered = recover_projects(&projects_dir);
 
         let now = now_ms();
         let mut canvas: Option<Canvas> = None;
@@ -811,6 +822,14 @@ impl App {
         let mut playback = PlaybackRecorder::default();
         let mut canvas = canvas;
         playback.record_canvas(&mut canvas, "Start");
+        let (status, status_time) = if recovered.is_empty() {
+            (String::new(), -100.0)
+        } else {
+            (
+                format!("Recovered {} interrupted project save(s)", recovered.len()),
+                0.0,
+            )
+        };
 
         Self {
             canvas,
@@ -863,8 +882,8 @@ impl App {
             layer_edit_before: None,
             import_files: Vec::new(),
             confirm_delete: None,
-            status: String::new(),
-            status_time: -100.0,
+            status,
+            status_time,
             dirty: false,
             time: 0.0,
             filter_kind: FilterKind::BrightnessContrast,
@@ -889,7 +908,14 @@ impl App {
             settings_two_finger_undo: loaded_settings.two_finger_undo,
             settings_three_finger_redo: loaded_settings.three_finger_redo,
             settings_theme: loaded_settings.theme,
+            settings_show_cursor: loaded_settings.show_cursor,
             settings_path,
+            last_autosave: 0.0,
+            export_format: ExportFormat::Png,
+            export_scale: 1.0,
+            export_quality: 92.0,
+            export_transparent: true,
+            export_background: Color::WHITE,
             show_reference: false,
             ref_pos: [12.0, TOP_H + 12.0],
             ref_large: false,
@@ -994,6 +1020,7 @@ impl App {
             }
             return;
         }
+        self.last_autosave = self.time;
         let now = now_ms();
         match save_project(&self.projects_dir, &self.project_id, &mut self.canvas, now) {
             Ok(()) => {
@@ -1008,22 +1035,79 @@ impl App {
         }
     }
 
-    pub fn export_image(&mut self, jpeg: bool) {
+    pub fn maybe_autosave(&mut self) {
+        if !self.settings_autosave || !self.dirty || self.canvas.edit_active() {
+            return;
+        }
+        if matches!(self.dialog, Dialog::Filters | Dialog::Transform) {
+            return;
+        }
+        if self.time - self.last_autosave < 6.0 {
+            return;
+        }
+        self.save_now(false);
+    }
+
+    pub fn open_export(&mut self, jpeg: bool) {
+        self.export_format = if jpeg {
+            ExportFormat::Jpeg
+        } else {
+            ExportFormat::Png
+        };
+        self.dialog = Dialog::Export;
+    }
+
+    pub fn export_now(&mut self) {
         let now = now_ms();
         let _ = fs::create_dir_all(&self.export_dir);
-        let ext = if jpeg { "jpg" } else { "png" };
+        let fmt = self.export_format;
         let path = self
             .export_dir
-            .join(format!("Doodle_{}_{}.{}", self.project_id, now, ext));
-        let res = if jpeg {
-            export_jpeg(&mut self.canvas, &path, 92, Color::WHITE)
-        } else {
-            export_png(&mut self.canvas, &path)
+            .join(format!("Doodle_{}_{}.{}", self.project_id, now, fmt.extension()));
+        let opts = ExportOptions {
+            format: fmt,
+            scale: self.export_scale,
+            quality: self.export_quality.round().clamp(1.0, 100.0) as u8,
+            background: self.export_background,
+            transparent: self.export_transparent,
         };
-        match res {
-            Ok(()) => self.notify(format!("Exported {}", path.display())),
+        match export_canvas(&mut self.canvas, &path, &opts) {
+            Ok((w, h)) => {
+                self.notify(format!("Exported {} x {} {} to {}", w, h, fmt.label(), path.display()));
+                self.dialog = Dialog::None;
+            }
             Err(e) => self.notify(format!("Export failed: {e}")),
         }
+    }
+
+    pub fn cleanup_caches(&mut self) {
+        let removed = cleanup_stale_artifacts(&self.projects_dir);
+        self.layer_thumbs.clear();
+        self.ref_tex = None;
+        self.playback_tex = None;
+        self.playback_tex_idx = None;
+        if removed > 0 {
+            self.notify(format!("Cleared {removed} temporary project file(s)"));
+        } else {
+            self.notify("Cleared in-memory texture caches");
+        }
+    }
+
+    pub fn reset_settings(&mut self) {
+        let defaults = UserSettings::default();
+        self.settings_multi_touch = defaults.multi_touch;
+        self.settings_rotation = defaults.rotation;
+        self.settings_two_finger_undo = defaults.two_finger_undo;
+        self.settings_three_finger_redo = defaults.three_finger_redo;
+        self.settings_pressure = defaults.pressure;
+        self.settings_grid = defaults.grid;
+        self.settings_grid_step = defaults.grid_step;
+        self.settings_autosave = defaults.autosave;
+        self.settings_compact = defaults.compact_toolbar;
+        self.settings_show_cursor = defaults.show_cursor;
+        self.settings_theme = defaults.theme;
+        self.save_user_settings();
+        self.notify("Settings reset to defaults");
     }
 
     // ------------------------------------------------------------------

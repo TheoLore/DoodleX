@@ -262,6 +262,10 @@ pub fn android_main(app: AndroidApp) {
                 }
             }
         }
+
+        if resumed {
+            state.maybe_autosave();
+        }
     }
 
     log::info!("DoodleX exiting");
