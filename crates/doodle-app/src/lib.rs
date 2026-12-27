@@ -159,7 +159,7 @@ pub fn android_main(app: AndroidApp) {
         shared.join("imports"),
     );
 
-    let egui_ctx = egui::Context::default();
+    let mut egui_ctx = egui::Context::default();
     let mut gfx: Option<Gfx> = None;
     let start = Instant::now();
     let mut resumed = false;
@@ -225,6 +225,8 @@ pub fn android_main(app: AndroidApp) {
                     Ok(g) => {
                         log::info!("Graphics initialized");
                         gfx = Some(g);
+                        egui_ctx = egui::Context::default();
+                        state.reset_render_caches();
                     }
                     Err(e) => {
                         log::error!("Graphics initialization failed: {e}");
@@ -254,6 +256,8 @@ pub fn android_main(app: AndroidApp) {
                                 renderer: Box::new(renderer),
                                 window,
                             });
+                            egui_ctx = egui::Context::default();
+                            state.reset_render_caches();
                         }
                         Err(gl_err) => {
                             log::error!("GLES3 fallback failed: {gl_err}");

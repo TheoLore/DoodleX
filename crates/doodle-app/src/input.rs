@@ -25,6 +25,7 @@ pub enum TouchMode {
         p2: i32,
         last_dist: f32,
         last_angle: f32,
+        last_mid: [f32; 2],
     },
     RectSelect {
         pointer_id: i32,
@@ -223,9 +224,12 @@ impl App {
                     let ref_hit = self.show_reference
                         && self.dialog == Dialog::None
                         && rect_contains(self.ref_rect(), pt);
+                    let pill_hit = self.view_is_custom()
+                        && rect_contains(self.view_pill_rect(), pt);
                     let outside = self.screen == Screen::Home
                         || self.dialog != Dialog::None
                         || exit_hit
+                        || pill_hit
                         || ref_hit
                         || !self.transform().viewport_contains_pt(pt);
                     if outside {
@@ -423,6 +427,7 @@ impl App {
                         p2,
                         last_dist,
                         last_angle,
+                        last_mid,
                     } => {
                         let Some((pos1, _)) = pointer_by_id(me, p1) else {
                             return;
@@ -449,12 +454,13 @@ impl App {
                         } else {
                             self.view.rotation
                         };
-                        self.zoom_rotate_about(mid, new_zoom, new_rot);
+                        self.gesture_transform(last_mid, mid, new_zoom, new_rot);
                         self.touch.mode = TouchMode::Gesture {
                             p1,
                             p2,
                             last_dist: dist,
                             last_angle: angle,
+                            last_mid: mid,
                         };
                     }
                 }
@@ -482,6 +488,10 @@ impl App {
                                     p2: rem[1].0,
                                     last_dist: (dx * dx + dy * dy).sqrt().max(0.001),
                                     last_angle: dy.atan2(dx),
+                                    last_mid: [
+                                        (pt1[0] + pt2[0]) * 0.5,
+                                        (pt1[1] + pt2[1]) * 0.5,
+                                    ],
                                 };
                             } else if let Some((id, _)) = rem.first() {
                                 self.touch.mode = TouchMode::CanvasNoop { pointer_id: *id };
@@ -727,6 +737,7 @@ impl App {
             p2: p2.pointer_id(),
             last_dist: (dx * dx + dy * dy).sqrt().max(0.001),
             last_angle: dy.atan2(dx),
+            last_mid: [(pt1[0] + pt2[0]) * 0.5, (pt1[1] + pt2[1]) * 0.5],
         };
     }
 

@@ -24,7 +24,7 @@ Full-featured native Rust drawing app for Android (ibisPaint X-class), built wit
 ## Controls
 
 - One finger on canvas: draw or use the selected tool; drag with Move to reposition the active layer or selection; tap or drag with Vector to select/move an element, or drag empty canvas to create one; tap with Text to place text.
-- Two fingers on canvas: pan, pinch zoom, and twist to rotate; a second finger cancels the current stroke and starts transforming.
+- Two fingers on canvas: pan, pinch zoom, and twist to rotate; a second finger cancels the current stroke and starts transforming. A Reset pill appears at top right whenever the view is panned, zoomed, or rotated.
 - Quick taps: two-finger tap to undo, three-finger tap to redo (configurable in Settings).
 - Top bar: Home/Gallery, Undo, Redo, project summary/menu, Rulers, Fullscreen, Layers with count badge, and More menu.
 - Bottom dock: tool groups, contextual chips/actions, quick sliders, brush tuning, and primary/secondary color chips.

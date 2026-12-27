@@ -2523,18 +2523,51 @@ fn central_overlay(ctx: &egui::Context, app: &mut App) {
                 overlay_pill(&p, pill, &text, pal_primary());
             }
 
-            if (app.view.zoom - 1.0).abs() > 0.005 || app.view.rotation.abs() > 0.005 {
+            if app.view_is_custom() {
+                let rect = app.view_pill_rect();
+                let pill = egui::Rect::from_min_max(
+                    egui::pos2(rect[0], rect[1]),
+                    egui::pos2(rect[2], rect[3]),
+                );
+                let resp = ui.interact(
+                    pill,
+                    ui.id().with("view_reset_pill"),
+                    egui::Sense::click(),
+                );
+                let pill_bg = if resp.is_pointer_button_down_on() {
+                    pal_surf_max()
+                } else if resp.hovered() {
+                    pal_surf_high()
+                } else {
+                    pal_surf_cont()
+                };
+                let p = ui.painter_at(pill);
+                p.rect_filled(pill, egui::CornerRadius::same(14), pill_bg);
+                p.rect_stroke(
+                    pill,
+                    egui::CornerRadius::same(14),
+                    egui::Stroke::new(
+                        1.0_f32,
+                        if resp.hovered() { pal_primary() } else { pal_outline_var() },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
                 let text = format!(
-                    "{:.0}%  /  {:.0} deg",
+                    "Reset  {:.0}% / {:.0}\u{00b0}",
                     app.view.zoom * 100.0,
                     app.view.rotation.to_degrees()
                 );
-                let pill_y = if app.fullscreen { clip.top() + 50.0 } else { clip.top() + 10.0 };
-                let pill = egui::Rect::from_min_size(
-                    egui::pos2(clip.right() - 128.0, pill_y),
-                    egui::vec2(116.0, 26.0),
+                p.text(
+                    pill.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(10.5),
+                    if resp.hovered() { pal_on_surf() } else { pal_on_surf_var() },
                 );
-                overlay_pill(&p, pill, &text, pal_on_surf_var());
+                if resp.clicked() {
+                    app.reset_view();
+                    app.notify("View reset");
+                }
             }
 
             if app.canvas.selection.is_none() && app.tool.group() == ToolGroup::Select {
@@ -2775,7 +2808,12 @@ fn dialog_header(ui: &mut egui::Ui, app: &mut App, dialog: Dialog) {
 
 fn dialog_layer(ctx: &egui::Context, app: &mut App) {
     if app.dialog == Dialog::None {
+        app.modal_last_dialog = Dialog::None;
         return;
+    }
+    if app.dialog != app.modal_last_dialog {
+        app.modal_last_dialog = app.dialog;
+        app.modal_serial = app.modal_serial.wrapping_add(1);
     }
     let frame = egui::Frame::NONE
         .fill(pal_surface())
@@ -2785,7 +2823,11 @@ fn dialog_layer(ctx: &egui::Context, app: &mut App) {
     let opened = app.dialog;
     let content_w = (app.screen_pt[0] - 52.0).clamp(290.0, 440.0);
     let scroll_h = (app.screen_pt[1] - 160.0).clamp(180.0, 660.0);
-    let resp = egui::Modal::new(egui::Id::new("studio_modal"))
+    let modal_id = egui::Id::new(("studio_modal", app.modal_serial));
+    let modal_area = egui::Modal::default_area(modal_id)
+        .default_size(egui::vec2(content_w + 28.0, scroll_h + 82.0));
+    let resp = egui::Modal::new(modal_id)
+        .area(modal_area)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(content_w);
@@ -4442,6 +4484,7 @@ fn help_dialog(ui: &mut egui::Ui, app: &mut App) {
     help_section(ui, "Canvas gestures", &[
         "- One finger uses the selected tool.",
         "- Two fingers: pinch zoom, twist rotate, drag pan.",
+        "- Tap the Reset pill at top right to reset pan, zoom and rotation.",
         "- A second finger cancels the current stroke and transforms.",
         "- Two-finger tap undoes and three-finger tap redoes.",
         "- Back closes a dialog, returns Home from the canvas, or resets the view.",

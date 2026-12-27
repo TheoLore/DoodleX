@@ -408,6 +408,8 @@ pub struct App {
     pub view: ViewState,
 
     pub dialog: Dialog,
+    pub modal_last_dialog: Dialog,
+    pub modal_serial: u64,
     pub gallery: Vec<GalleryEntry>,
     pub gallery_page: usize,
     pub gallery_sort: ProjectSort,
@@ -520,6 +522,18 @@ impl App {
     pub fn fullscreen_exit_rect(&self) -> [f32; 4] {
         let w = self.screen_pt[0].max(120.0);
         [w - 94.0, 12.0, w - 12.0, 44.0]
+    }
+
+    pub fn view_is_custom(&self) -> bool {
+        (self.view.zoom - 1.0).abs() > 0.005
+            || self.view.rotation.abs() > 0.005
+            || self.view.offset != [0.0, 0.0]
+    }
+
+    pub fn view_pill_rect(&self) -> [f32; 4] {
+        let y = if self.fullscreen { 50.0 } else { self.top_h() + 10.0 };
+        let x1 = self.screen_pt[0].max(180.0) - 12.0;
+        [x1 - 156.0, y, x1, y + 28.0]
     }
 
     pub fn ref_rect(&self) -> [f32; 4] {
@@ -823,6 +837,8 @@ impl App {
             ppp: 1.0,
             view: ViewState::default(),
             dialog: Dialog::None,
+            modal_last_dialog: Dialog::None,
+            modal_serial: 0,
             gallery: Vec::new(),
             gallery_page: 0,
             gallery_sort: ProjectSort::Recent,
@@ -956,6 +972,18 @@ impl App {
                 egui::TextureOptions::LINEAR,
             ));
             self.playback_tex_idx = Some(idx);
+        }
+    }
+
+    pub fn reset_render_caches(&mut self) {
+        self.egui_events.clear();
+        self.canvas.mark_all_dirty();
+        self.layer_thumbs.clear();
+        self.ref_tex = None;
+        self.playback_tex = None;
+        self.playback_tex_idx = None;
+        for entry in &mut self.gallery {
+            entry.thumb = None;
         }
     }
 
@@ -2183,6 +2211,18 @@ impl App {
         self.view.zoom = zoom;
         self.view.rotation = new_rotation;
         self.view.offset = [anchor_pt[0] - nx, anchor_pt[1] - ny];
+    }
+
+    pub fn gesture_transform(
+        &mut self,
+        old_mid: [f32; 2],
+        new_mid: [f32; 2],
+        new_zoom: f32,
+        new_rotation: f32,
+    ) {
+        self.zoom_rotate_about(old_mid, new_zoom, new_rotation);
+        self.view.offset[0] += new_mid[0] - old_mid[0];
+        self.view.offset[1] += new_mid[1] - old_mid[1];
     }
 
     pub fn zoom_by(&mut self, factor: f32) {
